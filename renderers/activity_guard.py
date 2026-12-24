@@ -11,11 +11,13 @@ Participant presence alone is intentionally not activity: a meeting left open
 overnight must not trigger a multi-hour render.
 
 Exit codes:
-  0  render this recording
-  2  skip (no meaningful activity / mostly idle)
+  0  render the full recording
+  2  trim: render only the active windows (with padding)
+  3  skip: no meaningful activity
   1  guard error (callers should not treat this as an idle decision)
 """
 
+import argparse
 import json
 import os
 import sys
@@ -31,6 +33,8 @@ WINDOW_GAP_SECONDS = 300
 MIN_ACTIVITY_SECONDS = 30
 MIN_LONG_RECORDING_SECONDS = 7200
 MIN_LONG_ACTIVITY_RATIO = 0.05
+TRIM_IDLE_GAP_SECONDS = 1800
+TRIM_PADDING_SECONDS = 30
 
 
 def merge(intervals, gap=0.0):
@@ -64,7 +68,7 @@ def parse_chat_and_talking(events_path, duration):
     events = root.findall("event")
     timestamps = [int(e.findtext("timestampUTC")) for e in events if e.findtext("timestampUTC")]
     if not timestamps:
-        return [], []
+        return [], [], []
     t0 = min(timestamps)
 
     chats = []
@@ -171,10 +175,11 @@ def parse_slides(published_dir, duration):
 
 
 def main():
-    if len(sys.argv) < 2:
-        print("usage: activity_guard.py <recording-id>", file=sys.stderr)
-        return 1
-    recording_id = sys.argv[1]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("recording_id")
+    parser.add_argument("--windows-only", action="store_true")
+    args = parser.parse_args()
+    recording_id = args.recording_id
     published_dir = os.path.join(PUBLISHED_ROOT, recording_id)
     events_path = os.path.join(RAW_ROOT, recording_id, "events.xml")
     try:
@@ -195,36 +200,69 @@ def main():
         activity = merge(intervals)
         windows = merge(activity, gap=WINDOW_GAP_SECONDS)
         has_events = True
+    trim_windows = merge([
+        (
+            max(0.0, start - TRIM_PADDING_SECONDS),
+            min(duration, end + TRIM_PADDING_SECONDS),
+        )
+        for start, end in windows
+    ])
 
     active_seconds = interval_total(activity)
     ratio = active_seconds / duration if duration > 0 else 0.0
+    max_idle = 0.0
+    if windows:
+        max_idle = max(windows[0][0], duration - windows[-1][1])
+        for index in range(1, len(windows)):
+            max_idle = max(max_idle, windows[index][0] - windows[index - 1][1])
 
     if not has_events:
         skip = duration > 600
+        trim = False
         reason = "no_events" if skip else "short_without_events"
     elif active_seconds <= 0:
         skip = True
+        trim = False
         reason = "no_activity"
     elif active_seconds < MIN_ACTIVITY_SECONDS and duration > 600:
         skip = True
+        trim = False
         reason = "almost_no_activity"
-    elif duration > MIN_LONG_RECORDING_SECONDS and ratio < MIN_LONG_ACTIVITY_RATIO:
-        skip = True
-        reason = "mostly_idle"
+    elif (
+        (duration > MIN_LONG_RECORDING_SECONDS and ratio < MIN_LONG_ACTIVITY_RATIO)
+        or max_idle > TRIM_IDLE_GAP_SECONDS
+    ):
+        skip = False
+        trim = True
+        reason = "mostly_idle" if ratio < MIN_LONG_ACTIVITY_RATIO else "long_idle"
     else:
         skip = False
+        trim = False
         reason = "active"
+
+    if args.windows_only:
+        for start, end in trim_windows:
+            print(f"{start:.3f} {end - start:.3f}")
+        return 0
 
     print(json.dumps({
         "recording": recording_id,
         "duration_seconds": round(duration, 3),
         "active_seconds": round(active_seconds, 3),
         "active_ratio": round(ratio, 5),
-        "windows": [[round(a, 3), round(b, 3)] for a, b in windows],
+        "windows": [[round(a, 3), round(b, 3)] for a, b in trim_windows],
+        "report_windows": [[round(a, 3), round(b, 3)] for a, b in windows],
+        "padding_seconds": TRIM_PADDING_SECONDS,
+        "max_idle_seconds": round(max_idle, 3),
         "skip": skip,
+        "trim": trim,
         "reason": reason,
     }, ensure_ascii=False))
-    return 2 if skip else 0
+    if skip:
+        return 3
+    if trim:
+        return 2
+    return 0
 
 
 if __name__ == "__main__":

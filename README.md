@@ -147,14 +147,41 @@ The default guard skips a recording when:
 
 - there is no activity at all;
 - it has less than 30 seconds of activity in a recording longer than 10
-  minutes;
-- it is longer than 2 hours and less than 5% of its duration is active.
+  minutes.
 
-For a skipped recording, both `bbb-dl` and the custom renderer are skipped;
+If a recording is longer than 2 hours with less than 5% active time, or has
+any gap of more than 30 minutes without activity, the guard asks for a
+**trim** instead:
+
+- active windows separated by up to 5 minutes are merged;
+- every window gets 30 seconds of padding before and after, so it does not
+  look like an abrupt cut;
+- the custom renderer renders those windows as separate segments and
+  concatenates them into one shortened video.
+
+If the source video is missing/broken, a trim cannot be made; both `bbb-dl`
+and the custom renderer skip the recording. For skipped recordings,
 `run-bbb-dl`/`run-bbb-custom-render` create a
 `/var/bigbluebutton/bbb-custom-state/<id>.skipped-idle` marker, so the next
-timer run does not retry it. This is a resource guard: the current
-implementation does not create a shortened "only active fragments" video.
+timer run does not retry it.
+
+### Preventing unbounded meetings
+
+BigBlueButton does not have a native "stop recording when the room is quiet"
+switch. The recording ends when the meeting ends or when a moderator stops
+it.
+
+The simplest protection is a global maximum meeting length via
+`defaultMeetingDuration` (minutes) in `/etc/bigbluebutton/bbb-web.properties`.
+After that time the meeting ends and recording stops. This also caps long
+active meetings, so choose the value deliberately (for example 240 or 480
+minutes).
+
+Alternatively a small live watchdog can check active meetings and end an
+idle (no speech/webcam/screen-share/chat) meeting after a configured timeout.
+The built-in `userInactivityInspectTimerInMinutes` settings are about client
+inactivity and can log out passive listeners, so test them carefully before
+enabling.
 
 ### Old originals
 

@@ -711,12 +711,20 @@ def main():
     parser.add_argument("--video", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--frames-dir", required=True)
+    parser.add_argument("--start", type=float, default=0.0)
+    parser.add_argument("--duration", type=float, default=0.0)
     parser.add_argument("--keep-frames", action="store_true")
     args = parser.parse_args()
 
     raw_dir = os.path.dirname(os.path.abspath(args.events))
     model = load_model(args.events, raw_dir)
-    duration = probe_duration(args.video)
+    full_duration = probe_duration(args.video)
+    start = max(0.0, args.start)
+    duration = (
+        args.duration
+        if args.duration > 0
+        else max(0.0, full_duration - start)
+    )
     frames = int(math.ceil(duration * RENDER_FPS))
     frames_dir = args.frames_dir
     if os.path.isdir(frames_dir):
@@ -738,7 +746,7 @@ def main():
     }
 
     for index in range(frames):
-        t = (index + 0.5) / RENDER_FPS
+        t = start + (index + 0.5) / RENDER_FPS
         render_frame(model, t, os.path.join(frames_dir, f"frame_{index:06d}.jpg"), fonts)
         if index % 100 == 0:
             print(f"rendered {index}/{frames}", flush=True)
@@ -748,7 +756,7 @@ def main():
     cmd = [
         "ffmpeg", "-y", "-loglevel", "warning",
         "-framerate", str(RENDER_FPS), "-i", pattern,
-        "-i", args.video,
+        "-ss", str(start), "-t", str(duration), "-i", args.video,
         "-map", "0:v:0", "-map", "1:a:0",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", "-r", "24",

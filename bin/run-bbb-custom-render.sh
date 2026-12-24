@@ -74,14 +74,20 @@ if [ ! -f "$RECORDING_DIR/metadata.xml" ]; then
     exit 0
 fi
 
+TRIM=0
 if [ "$DRY_RUN" -eq 0 ] && [ -f "$ACTIVITY_GUARD" ]; then
-    python3 "$ACTIVITY_GUARD" "$RECORDING_ID"
+    guard_json=$(python3 "$ACTIVITY_GUARD" "$RECORDING_ID")
     guard_rc=$?
-    if [ "$guard_rc" -eq 2 ]; then
+    printf '%s\n' "$guard_json"
+    if [ "$guard_rc" -eq 3 ]; then
         mkdir -p "$STATE_DIR"
         touch "$IDLE_MARKER"
         echo "custom render skipped (idle recording): $RECORDING_ID"
         exit 0
+    elif [ "$guard_rc" -eq 2 ]; then
+        TRIM=1
+    elif [ "$guard_rc" -eq 1 ]; then
+        echo "activity guard failed; continuing with full render: $RECORDING_ID"
     fi
 fi
 
@@ -153,41 +159,75 @@ mkdir -p "$WORK_DIR" || exit 1
 CUSTOM_TMP="$WORK_DIR/video.custom.mp4"
 FRAMES_DIR="$WORK_DIR/frames"
 
-if [ "$MODE" = "screenshare" ]; then
-    echo "custom render: screenshare layout for $RECORDING_ID"
-    if ! python3 "$SCREEN_RENDER" \
-        --events "$EVENTS" \
-        --video "$VIDEO" \
-        --deskshare-video "$DESKSHARE_VIDEO" \
-        --deskshare-xml "$DESKSHARE_XML" \
-        --out "$CUSTOM_TMP" \
-        --frames-dir "$FRAMES_DIR" \
-        --fallback-gallery; then
-        echo "custom render failed: $RECORDING_ID"
+render_segment() {
+    local out="$1"
+    local start="$2"
+    local duration="$3"
+
+    if [ "$MODE" = "screenshare" ]; then
+        python3 "$SCREEN_RENDER" \
+            --events "$EVENTS" \
+            --video "$VIDEO" \
+            --deskshare-video "$DESKSHARE_VIDEO" \
+            --deskshare-xml "$DESKSHARE_XML" \
+            --out "$out" \
+            --frames-dir "$FRAMES_DIR" \
+            --start "$start" --duration "$duration" \
+            --fallback-gallery
+    elif [ "$MODE" = "slides" ]; then
+        python3 "$SCREEN_RENDER" \
+            --events "$EVENTS" \
+            --video "$VIDEO" \
+            --slides-svg "$RECORDING_DIR/shapes.svg" \
+            --slides-video "$VIDEO" \
+            --out "$out" \
+            --frames-dir "$FRAMES_DIR" \
+            --start "$start" --duration "$duration" \
+            --fallback-gallery
+    else
+        python3 "$GALLERY_RENDER" \
+            --events "$EVENTS" \
+            --video "$VIDEO" \
+            --out "$out" \
+            --frames-dir "$FRAMES_DIR" \
+            --start "$start" --duration "$duration"
+    fi
+}
+
+if [ "$TRIM" -eq 1 ]; then
+    mapfile -t TRIM_WINDOWS < <(
+        python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --windows-only
+    )
+    if [ "${#TRIM_WINDOWS[@]}" -eq 0 ]; then
+        echo "custom render failed: no trim windows for $RECORDING_ID"
         rm -rf "$WORK_DIR"
         exit 1
     fi
-elif [ "$MODE" = "slides" ]; then
-    echo "custom render: presentation slides layout for $RECORDING_ID"
-    if ! python3 "$SCREEN_RENDER" \
-        --events "$EVENTS" \
-        --video "$VIDEO" \
-        --slides-svg "$RECORDING_DIR/shapes.svg" \
-        --slides-video "$VIDEO" \
-        --out "$CUSTOM_TMP" \
-        --frames-dir "$FRAMES_DIR" \
-        --fallback-gallery; then
-        echo "custom render failed: $RECORDING_ID"
+    SEGMENT_LIST="$WORK_DIR/segments.txt"
+    : > "$SEGMENT_LIST"
+    segment_index=0
+    for window in "${TRIM_WINDOWS[@]}"; do
+        read -r segment_start segment_duration <<< "$window"
+        segment_file="$WORK_DIR/segment_$(printf '%04d' "$segment_index").mp4"
+        echo "custom render: $MODE segment $segment_start +$segment_duration for $RECORDING_ID"
+        if ! render_segment "$segment_file" "$segment_start" "$segment_duration"; then
+            echo "custom render failed: $RECORDING_ID"
+            rm -rf "$WORK_DIR"
+            exit 1
+        fi
+        printf "file '%s'\n" "$segment_file" >> "$SEGMENT_LIST"
+        segment_index=$((segment_index + 1))
+    done
+    echo "custom render: concatenating $segment_index segment(s) for $RECORDING_ID"
+    if ! ffmpeg -y -loglevel warning -f concat -safe 0 -i "$SEGMENT_LIST" \
+        -c copy -movflags +faststart "$CUSTOM_TMP"; then
+        echo "custom render failed concatenating segments: $RECORDING_ID"
         rm -rf "$WORK_DIR"
         exit 1
     fi
 else
-    echo "custom render: participant gallery for $RECORDING_ID"
-    if ! python3 "$GALLERY_RENDER" \
-        --events "$EVENTS" \
-        --video "$VIDEO" \
-        --out "$CUSTOM_TMP" \
-        --frames-dir "$FRAMES_DIR"; then
+    echo "custom render: $MODE layout for $RECORDING_ID"
+    if ! render_segment "$CUSTOM_TMP" 0 0; then
         echo "custom render failed: $RECORDING_ID"
         rm -rf "$WORK_DIR"
         exit 1
