@@ -93,6 +93,7 @@ backup_item /etc/systemd/system/bbb-dl.service
 backup_item /etc/systemd/system/bbb-dl.path
 backup_item /etc/systemd/system/bbb-dl.timer
 backup_item /etc/systemd/system/bbb-idle-watchdog.service
+backup_item /etc/systemd/system/bbb-custom-backfill.service
 
 if [ "$SKIP_DEPS" -eq 0 ]; then
     export DEBIAN_FRONTEND=noninteractive
@@ -161,6 +162,7 @@ install -m 644 "$PROJECT_DIR/systemd/bbb-dl.service" /etc/systemd/system/bbb-dl.
 install -m 644 "$PROJECT_DIR/systemd/bbb-dl.path" /etc/systemd/system/bbb-dl.path
 install -m 644 "$PROJECT_DIR/systemd/bbb-dl.timer" /etc/systemd/system/bbb-dl.timer
 install -m 644 "$PROJECT_DIR/systemd/bbb-idle-watchdog.service" /etc/systemd/system/bbb-idle-watchdog.service
+install -m 644 "$PROJECT_DIR/systemd/bbb-custom-backfill.service" /etc/systemd/system/bbb-custom-backfill.service
 
 install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
     /var/bigbluebutton/bbb-custom-work \
@@ -171,6 +173,7 @@ install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
 systemctl daemon-reload
 systemctl enable --now bbb-dl.path bbb-dl.timer
 systemctl enable --now bbb-idle-watchdog.service
+systemctl enable bbb-custom-backfill.service
 
 echo
 echo "Installation complete."

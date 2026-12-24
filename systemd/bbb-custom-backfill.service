@@ -1,0 +1,15 @@
+[Unit]
+Description=Resume custom rendering of existing BigBlueButton recordings
+After=network.target local-fs.target
+RequiresMountsFor=/home/share
+
+[Service]
+Type=simple
+User=bigbluebutton
+Group=bigbluebutton
+ExecStart=/usr/local/bin/backfill-bbb-custom-render.sh
+Restart=on-failure
+RestartSec=60
+
+[Install]
+WantedBy=multi-user.target

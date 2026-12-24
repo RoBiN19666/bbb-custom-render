@@ -110,15 +110,19 @@ The files are written to:
 ## Existing recordings / backfill
 
 New recordings are picked up by `bbb-dl.path` and the hourly
-`bbb-dl.timer`. Existing recordings are not automatically re-rendered. To
-rebuild them:
+`bbb-dl.timer`. Existing recordings are handled by
+`bbb-custom-backfill.service`, which the installer enables for boot. It
+resumes unfinished recordings (completed ones have a state marker) and holds
+the same lock as `bbb-dl`. To run it manually:
 
 ```bash
 sudo -u bigbluebutton /usr/local/bin/backfill-bbb-custom-render.sh
 ```
 
 This is a long-running job. It holds the `bbb-dl` lock so source files do not
-change while rendering. Progress is written to:
+change while rendering. Progress and state markers are kept in
+`/var/bigbluebutton/bbb-custom-state`, so a reboot resumes the queue rather
+than starting from the first recording again. It is written to:
 
 ```text
 /home/bigbluebutton/bbb-custom-backfill.log
@@ -247,9 +251,11 @@ resources.
 ```bash
 journalctl -u bbb-dl.service -f
 journalctl -u bbb-idle-watchdog.service -f
+journalctl -u bbb-custom-backfill.service -f
 tail -f /home/bigbluebutton/bbb-custom-backfill.log
 systemctl status bbb-dl.path bbb-dl.timer
 systemctl status bbb-idle-watchdog.service
+systemctl status bbb-custom-backfill.service
 ```
 
 Useful directories:
