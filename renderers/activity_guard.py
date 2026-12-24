@@ -1,0 +1,231 @@
+#!/usr/bin/env python3
+"""Decide whether a recording has enough real activity to render.
+
+Activity is based on raw BBB events and published presentation data:
+  - participants talking;
+  - active webcam/screen-share tracks;
+  - presentation slide intervals;
+  - chat messages.
+
+Participant presence alone is intentionally not activity: a meeting left open
+overnight must not trigger a multi-hour render.
+
+Exit codes:
+  0  render this recording
+  2  skip (no meaningful activity / mostly idle)
+  1  guard error (callers should not treat this as an idle decision)
+"""
+
+import json
+import os
+import sys
+import xml.etree.ElementTree as ET
+
+
+PUBLISHED_ROOT = "/var/bigbluebutton/published/presentation"
+RAW_ROOT = "/var/bigbluebutton/recording/raw"
+
+# A gap of up to five minutes is treated as continuous activity for purpose of
+# reporting active windows. It does not inflate the measured active volume.
+WINDOW_GAP_SECONDS = 300
+MIN_ACTIVITY_SECONDS = 30
+MIN_LONG_RECORDING_SECONDS = 7200
+MIN_LONG_ACTIVITY_RATIO = 0.05
+
+
+def merge(intervals, gap=0.0):
+    items = sorted((a, b) for a, b in intervals if b > a)
+    result = []
+    for start, end in items:
+        if result and start <= result[-1][1] + gap:
+            result[-1] = (result[-1][0], max(result[-1][1], end))
+        else:
+            result.append((start, end))
+    return result
+
+
+def interval_total(intervals):
+    return sum(max(0.0, end - start) for start, end in intervals)
+
+
+def parse_duration(published_dir):
+    root = ET.parse(os.path.join(published_dir, "metadata.xml")).getroot()
+    playback = root.find("playback")
+    value = playback.findtext("duration") if playback is not None else None
+    if not value:
+        value = root.findtext("duration")
+    if not value:
+        raise ValueError("metadata duration not found")
+    return float(value) / 1000.0
+
+
+def parse_chat_and_talking(events_path, duration):
+    root = ET.parse(events_path).getroot()
+    events = root.findall("event")
+    timestamps = [int(e.findtext("timestampUTC")) for e in events if e.findtext("timestampUTC")]
+    if not timestamps:
+        return [], []
+    t0 = min(timestamps)
+
+    chats = []
+    talking_events = []
+    share_events = []
+    for event in events:
+        value = event.findtext("timestampUTC")
+        if not value:
+            continue
+        t = (int(value) - t0) / 1000.0
+        name = event.attrib.get("eventname")
+        if name == "PublicChatEvent":
+            chats.append((t, min(duration, t + 1.0)))
+        elif name == "ParticipantTalkingEvent":
+            talking_events.append((
+                t,
+                event.findtext("participant"),
+                (event.findtext("talking") or "").lower() == "true",
+            ))
+        elif name in (
+            "StartWebRTCShareEvent", "StopWebRTCShareEvent",
+            "StartWebRTCDesktopShareEvent", "StopWebRTCDesktopShareEvent",
+        ):
+            share_events.append((
+                t, name, event.findtext("userId"), event.findtext("filename"),
+            ))
+
+    state = {}
+    talking = []
+    for t, user_id, value in sorted(talking_events):
+        if not user_id:
+            continue
+        previous = state.get((user_id, "talking"))
+        if previous is None:
+            state[(user_id, "talking")] = (t, value)
+        else:
+            start, current = previous
+            if current and not value:
+                talking.append((start, t))
+            if current != value:
+                state[(user_id, "talking")] = (t, value)
+    for (user_id, kind), (start, current) in state.items():
+        if kind == "talking" and current:
+            talking.append((start, duration))
+
+    starts = {}
+    shares = []
+    for t, name, user_id, filename in sorted(share_events):
+        if not filename:
+            continue
+        if name.startswith("Start"):
+            starts[filename] = t
+        elif name.startswith("Stop") and filename in starts:
+            shares.append((starts.pop(filename), t))
+    for filename, start in starts.items():
+        shares.append((start, duration))
+
+    return chats, talking, shares
+
+
+def parse_deskshare(published_dir, duration):
+    path = os.path.join(published_dir, "deskshare.xml")
+    if not os.path.isfile(path):
+        return []
+    root = ET.parse(path).getroot()
+    result = []
+    for event in root.findall("event"):
+        try:
+            start = float(event.attrib["start_timestamp"])
+            end = min(duration, float(event.attrib["stop_timestamp"]))
+        except (KeyError, ValueError):
+            continue
+        if end > start:
+            result.append((start, end))
+    return result
+
+
+def parse_slides(published_dir, duration):
+    path = os.path.join(published_dir, "shapes.svg")
+    if not os.path.isfile(path):
+        return []
+    root = ET.parse(path).getroot()
+    result = []
+    for element in root.iter():
+        if not isinstance(element.tag, str) or not element.tag.endswith("image"):
+            continue
+        href = (
+            element.attrib.get("{http://www.w3.org/1999/xlink}href")
+            or element.attrib.get("xlink:href")
+            or ""
+        )
+        if not href or "logo.png" in href or "deskshare.png" in href:
+            continue
+        if "slide" not in element.attrib.get("class", ""):
+            continue
+        try:
+            start = float(element.attrib["in"])
+            end = min(duration, float(element.attrib["out"]))
+        except (KeyError, ValueError):
+            continue
+        if end > start:
+            result.append((start, end))
+    return result
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("usage: activity_guard.py <recording-id>", file=sys.stderr)
+        return 1
+    recording_id = sys.argv[1]
+    published_dir = os.path.join(PUBLISHED_ROOT, recording_id)
+    events_path = os.path.join(RAW_ROOT, recording_id, "events.xml")
+    try:
+        duration = parse_duration(published_dir)
+    except Exception as exc:
+        print(json.dumps({"recording": recording_id, "error": str(exc)}))
+        return 1
+
+    if not os.path.isfile(events_path):
+        activity = []
+        windows = []
+        has_events = False
+    else:
+        chats, talking, shares = parse_chat_and_talking(events_path, duration)
+        intervals = list(chats) + list(talking) + list(shares)
+        intervals.extend(parse_deskshare(published_dir, duration))
+        intervals.extend(parse_slides(published_dir, duration))
+        activity = merge(intervals)
+        windows = merge(activity, gap=WINDOW_GAP_SECONDS)
+        has_events = True
+
+    active_seconds = interval_total(activity)
+    ratio = active_seconds / duration if duration > 0 else 0.0
+
+    if not has_events:
+        skip = duration > 600
+        reason = "no_events" if skip else "short_without_events"
+    elif active_seconds <= 0:
+        skip = True
+        reason = "no_activity"
+    elif active_seconds < MIN_ACTIVITY_SECONDS and duration > 600:
+        skip = True
+        reason = "almost_no_activity"
+    elif duration > MIN_LONG_RECORDING_SECONDS and ratio < MIN_LONG_ACTIVITY_RATIO:
+        skip = True
+        reason = "mostly_idle"
+    else:
+        skip = False
+        reason = "active"
+
+    print(json.dumps({
+        "recording": recording_id,
+        "duration_seconds": round(duration, 3),
+        "active_seconds": round(active_seconds, 3),
+        "active_ratio": round(ratio, 5),
+        "windows": [[round(a, 3), round(b, 3)] for a, b in windows],
+        "skip": skip,
+        "reason": reason,
+    }, ensure_ascii=False))
+    return 2 if skip else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -39,6 +39,10 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
         echo "already done: $RECORDING_ID"
         continue
     fi
+    if [ -f "$STATE_DIR/$RECORDING_ID.skipped-idle" ]; then
+        echo "idle skipped: $RECORDING_ID"
+        continue
+    fi
     echo "=== $(date -Is) $RECORDING_ID"
     if ! "$CUSTOM_RENDER" "$RECORDING_ID"; then
         failures=$((failures + 1))

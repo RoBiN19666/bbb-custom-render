@@ -4,6 +4,8 @@
 PUBLISHED_DIR="/var/bigbluebutton/published/presentation"
 BBB_DL="/opt/bbb-dl-env/venv/bin/bbb-dl"
 CUSTOM_RENDER="/usr/local/bin/run-bbb-custom-render.sh"
+ACTIVITY_GUARD="/opt/bbb-custom/activity_guard.py"
+CUSTOM_STATE_DIR="/var/bigbluebutton/bbb-custom-state"
 BROKEN_DIR="/home/bigbluebutton/bbb-dl-broken"
 LOCK_FILE="/home/bigbluebutton/bbb-dl.lock"
 CONFIG_FILE="/etc/bbb-custom-render.conf"
@@ -54,6 +56,11 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
     VIDEO="$RECORDING_DIR/video.mp4"
     TMP_VIDEO="$RECORDING_DIR/video.part.mp4"
 
+    if [ -f "$CUSTOM_STATE_DIR/$RECORDING_ID.skipped-idle" ]; then
+        echo "Пропуск idle-записи: $RECORDING_ID"
+        continue
+    fi
+
     if [ -f "$VIDEO" ] && is_valid_video "$VIDEO"; then
         continue
     fi
@@ -65,6 +72,17 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
 
     if [ ! -f "$RECORDING_DIR/metadata.xml" ]; then
         continue
+    fi
+
+    if [ -f "$ACTIVITY_GUARD" ]; then
+        python3 "$ACTIVITY_GUARD" "$RECORDING_ID"
+        guard_rc=$?
+        if [ "$guard_rc" -eq 2 ]; then
+            mkdir -p "$CUSTOM_STATE_DIR"
+            touch "$CUSTOM_STATE_DIR/$RECORDING_ID.skipped-idle"
+            echo "Запись без активности, рендер пропущен: $RECORDING_ID"
+            continue
+        fi
     fi
 
     echo "Начинаю рендеринг для $RECORDING_ID..."

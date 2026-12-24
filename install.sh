@@ -146,6 +146,7 @@ BASE_URL="${BASE_URL%/}"
 install -d -m 755 "$CUSTOM_DIR"
 install -m 755 "$PROJECT_DIR/renderers/render_pilot.py" "$CUSTOM_DIR/render_pilot.py"
 install -m 755 "$PROJECT_DIR/renderers/render_screenshare_pilot.py" "$CUSTOM_DIR/render_screenshare_pilot.py"
+install -m 755 "$PROJECT_DIR/renderers/activity_guard.py" "$CUSTOM_DIR/activity_guard.py"
 install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-render.sh" /usr/local/bin/run-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/backfill-bbb-custom-render.sh" /usr/local/bin/backfill-bbb-custom-render.sh

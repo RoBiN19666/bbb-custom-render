@@ -6,10 +6,11 @@
 #   screenshare - deskshare/deskshare.webm exists; render the shared screen
 #                 with participants/chat, falling back to the participant
 #                 gallery outside screen-share intervals.
-#   gallery     - no deskshare and the bbb-dl video is a static one-frame
-#                 picture; render participant gallery + webcams + chat.
-# Other recordings (for example, slide recordings) are deliberately skipped
-# so that their original content is not replaced.
+#   slides      - shapes.svg has slide intervals; render slides with the same
+#                 participant/chat sidebar.
+#   gallery     - no deskshare/slides; render participant gallery + webcams +
+#                 chat.
+# Idle recordings are skipped by activity_guard.py before rendering.
 
 set -u
 
@@ -37,11 +38,13 @@ BACKUP_DIR="/var/bigbluebutton/bbb-custom-originals"
 STATE_DIR="/var/bigbluebutton/bbb-custom-state"
 GALLERY_RENDER="/opt/bbb-custom/render_pilot.py"
 SCREEN_RENDER="/opt/bbb-custom/render_screenshare_pilot.py"
+ACTIVITY_GUARD="/opt/bbb-custom/activity_guard.py"
 CUSTOM_AUDIO_FILTER="loudnorm=I=-16:TP=-1.5:LRA=11"
 
 DESKSHARE_VIDEO="$RECORDING_DIR/deskshare/deskshare.webm"
 DESKSHARE_XML="$RECORDING_DIR/deskshare.xml"
 STATE_FILE="$STATE_DIR/$RECORDING_ID.done"
+IDLE_MARKER="$STATE_DIR/$RECORDING_ID.skipped-idle"
 
 is_valid_video() {
     local file="$1"
@@ -61,8 +64,28 @@ if [ "$DRY_RUN" -eq 0 ] && [ "$FORCE" -eq 0 ] && [ -f "$STATE_FILE" ]; then
     echo "custom render already done: $RECORDING_ID"
     exit 0
 fi
+if [ "$FORCE" -eq 0 ] && [ -f "$IDLE_MARKER" ]; then
+    echo "custom render skipped (idle recording): $RECORDING_ID"
+    exit 0
+fi
 
-if [ ! -f "$RECORDING_DIR/metadata.xml" ] || ! is_valid_video "$VIDEO"; then
+if [ ! -f "$RECORDING_DIR/metadata.xml" ]; then
+    echo "custom render skipped (missing metadata): $RECORDING_ID"
+    exit 0
+fi
+
+if [ "$DRY_RUN" -eq 0 ] && [ -f "$ACTIVITY_GUARD" ]; then
+    python3 "$ACTIVITY_GUARD" "$RECORDING_ID"
+    guard_rc=$?
+    if [ "$guard_rc" -eq 2 ]; then
+        mkdir -p "$STATE_DIR"
+        touch "$IDLE_MARKER"
+        echo "custom render skipped (idle recording): $RECORDING_ID"
+        exit 0
+    fi
+fi
+
+if ! is_valid_video "$VIDEO"; then
     echo "custom render skipped (missing/invalid source video): $RECORDING_ID"
     exit 0
 fi

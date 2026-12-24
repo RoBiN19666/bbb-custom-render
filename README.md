@@ -127,6 +127,35 @@ change while rendering. Progress is written to:
 Recordings whose `video.mp4` is missing/broken are skipped by the backfill
 until `bbb-dl` can rebuild them.
 
+## Idle / runaway recordings
+
+`activity_guard.py` runs before `bbb-dl` and before custom rendering. It
+counts only real activity from the raw events and published presentation
+data:
+
+- participants talking (`ParticipantTalkingEvent`);
+- active webcam or desktop-share tracks;
+- presentation slide intervals;
+- chat messages.
+
+Participant presence alone does not count: a meeting left open overnight
+with one participant still connected must not trigger a multi-hour render.
+Active intervals separated by no more than five minutes are merged for
+reporting only; the measured active volume itself does not include the gaps.
+
+The default guard skips a recording when:
+
+- there is no activity at all;
+- it has less than 30 seconds of activity in a recording longer than 10
+  minutes;
+- it is longer than 2 hours and less than 5% of its duration is active.
+
+For a skipped recording, both `bbb-dl` and the custom renderer are skipped;
+`run-bbb-dl`/`run-bbb-custom-render` create a
+`/var/bigbluebutton/bbb-custom-state/<id>.skipped-idle` marker, so the next
+timer run does not retry it. This is a resource guard: the current
+implementation does not create a shortened "only active fragments" video.
+
 ### Old originals
 
 After a custom video is validated, its original bbb-dl `video.mp4` is removed
