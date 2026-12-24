@@ -45,7 +45,7 @@ as-is.
 On a BigBlueButton host:
 
 ```bash
-git clone <this-repository-url> bbb-custom-render
+git clone https://github.com/RoBiN19666/bbb-custom-render.git
 cd bbb-custom-render
 sudo bash install.sh
 ```
@@ -174,3 +174,7 @@ Useful directories:
 Stop/disable the units and restore your previous service/script backup from
 `/root/bbb-custom-render-install-*`. Remove `/opt/bbb-custom` and
 `/usr/local/bin/run-bbb-custom-render.sh` if no longer needed.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
