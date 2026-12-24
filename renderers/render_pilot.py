@@ -21,15 +21,15 @@ import zlib
 from collections import defaultdict
 from xml.etree import ElementTree as ET
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 
 W, H = 1920, 1080
 RENDER_FPS = 5
 MARGIN = 40
-TOP_H = 100
-CONTENT_Y = 120
-CONTENT_H = 920
+TOP_H = 84
+CONTENT_Y = 100
+CONTENT_H = 940
 SIDEBAR_W = 430
 GAP = 24
 MAIN_W = W - MARGIN * 2 - SIDEBAR_W - GAP
@@ -346,6 +346,140 @@ def is_talking(model, participant, t):
     return False
 
 
+def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=False):
+    tile_w, tile_h = x1 - x0, y1 - y0
+    radius = 26 if spotlight else 20
+    bar_h = 72 if spotlight else 48
+    border = ACCENT if speaking else PANEL_3
+
+    draw.rounded_rectangle(
+        [x0, y0, x1, y1], radius=radius, fill="#0f172a",
+    )
+    iw = max(1, int(tile_w))
+    ih = max(1, int(y1 - y0 - bar_h))
+    frame = Image.open(item["frame"]).convert("RGB")
+    if spotlight:
+        background = ImageOps.fit(
+            frame, (iw, ih), method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.5),
+        )
+        background = background.filter(ImageFilter.GaussianBlur(22))
+        background = ImageEnhance.Brightness(background).enhance(0.35)
+        background_mask = Image.new("L", (iw, ih), 0)
+        ImageDraw.Draw(background_mask).rounded_rectangle(
+            [0, 0, iw - 1, ih - 1], radius=22, fill=255,
+        )
+        image.paste(background, (int(x0), int(y0)), background_mask)
+        # Preserve the whole camera image, including the lower part that
+        # used to be hidden by the name bar.
+        fitted = ImageOps.contain(
+            frame, (iw, ih), method=Image.Resampling.LANCZOS,
+        )
+        px = int(x0 + (tile_w - fitted.width) / 2)
+        py = int(y0 + (ih - fitted.height) / 2)
+    else:
+        fitted = ImageOps.fit(
+            frame, (iw, ih), method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.5),
+        )
+        px, py = int(x0), int(y0)
+    mask = Image.new("L", fitted.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, fitted.size[0] - 1, fitted.size[1] - 1],
+        radius=20 if spotlight else 16, fill=255,
+    )
+    image.paste(fitted, (px, py), mask)
+
+    name_font = font(34, bold=True) if spotlight else font(
+        max(16, min(28, int(tile_h * 0.095))), bold=True,
+    )
+    info_font = font(21) if spotlight else font(
+        max(12, min(18, int(tile_h * 0.065))), bold=False,
+    )
+    draw.text(
+        (x0 + 16, y1 - bar_h + (9 if spotlight else 8)),
+        fit_text(draw, p["name"], name_font, tile_w - 32),
+        font=name_font, fill=TEXT,
+    )
+    if speaking:
+        info, info_color = "● Говорит", ACCENT
+    elif item["cam_count"] > 1:
+        info = f"камера {item['cam_index']}/{item['cam_count']}"
+        info_color = MUTED
+    else:
+        info = "Модератор" if p["role"] == "MODERATOR" else "Участник"
+        info_color = MUTED
+    draw.text(
+        (x0 + 16, y1 - (32 if spotlight else 23)),
+        fit_text(draw, info, info_font, tile_w - 32),
+        font=info_font, fill=info_color,
+    )
+    draw.rounded_rectangle(
+        [x0, y0, x1, y1], radius=radius, outline=border,
+        width=8 if speaking else 3,
+    )
+
+
+def draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking):
+    tile_w, tile_h = x1 - x0, y1 - y0
+    border = ACCENT if speaking else PANEL_3
+    fill = ACCENT_SOFT if speaking else PANEL_2
+    draw.rounded_rectangle(
+        [x0, y0, x1, y1], radius=20, fill=fill,
+        outline=border, width=7 if speaking else 3,
+    )
+
+    radius = max(42, min(tile_w, tile_h) * 0.27)
+    cx = x0 + tile_w / 2
+    cy = y0 + tile_h * 0.34
+    draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=p["color"])
+    init_font = font(max(28, int(radius * 0.72)), bold=True)
+    draw.text((cx, cy), p["initials"], font=init_font, fill="#0b1220", anchor="mm")
+
+    name_font = font(max(24, min(40, int(tile_h * 0.075))), bold=True)
+    draw.text(
+        (cx, y0 + tile_h * 0.68),
+        fit_text(draw, p["name"], name_font, tile_w - 36),
+        font=name_font, fill=TEXT, anchor="mm",
+    )
+    role_font = font(max(17, min(24, int(tile_h * 0.042))), bold=False)
+    if speaking:
+        role_text, role_color = "● Говорит", ACCENT
+    else:
+        role_text = "Модератор" if p["role"] == "MODERATOR" else "Участник"
+        role_color = MUTED
+    draw.text(
+        (cx, y0 + tile_h * 0.80),
+        fit_text(draw, role_text, role_font, tile_w - 36),
+        font=role_font, fill=role_color, anchor="mm",
+    )
+
+
+def draw_overflow_tile(draw, count, x0, y0, x1, y1):
+    tile_w, tile_h = x1 - x0, y1 - y0
+    draw.rounded_rectangle(
+        [x0, y0, x1, y1], radius=20, fill="#111827",
+        outline=PANEL_3, width=3,
+    )
+    cx, cy = x0 + tile_w / 2, y0 + tile_h / 2
+    plus_font = font(max(28, min(52, int(tile_h * 0.24))), bold=True)
+    label_font = font(max(14, min(22, int(tile_h * 0.09))), bold=False)
+    draw.text((cx, cy - 18), f"+{count}", font=plus_font, fill=TEXT, anchor="mm")
+    draw.text((cx, cy + 28), "ещё", font=label_font, fill=MUTED, anchor="mm")
+
+
+def draw_gallery_item(image, draw, item, model, t, x0, y0, x1, y1, spotlight=False):
+    if item["kind"] == "overflow":
+        draw_overflow_tile(draw, item["count"], x0, y0, x1, y1)
+        return
+    p = item["participant"]
+    speaking = is_talking(model, p, t)
+    if item["kind"] == "webcam":
+        draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=spotlight)
+    else:
+        draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking)
+
+
 def render_frame(model, t, frame_path, fonts):
     image = Image.new("RGB", (W, H), BG)
     draw = ImageDraw.Draw(image)
@@ -353,8 +487,8 @@ def render_frame(model, t, frame_path, fonts):
     # Top bar
     draw.rectangle([0, 0, W, TOP_H], fill=PANEL)
     draw.line([0, TOP_H - 1, W, TOP_H - 1], fill="#1f2937", width=2)
-    draw.text((MARGIN, 18), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
-    draw.text((MARGIN, 40), fit_text(draw, model["meeting_name"], fonts["title"], W - 700), font=fonts["title"], fill=TEXT)
+    draw.text((MARGIN, 10), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
+    draw.text((MARGIN, 27), fit_text(draw, model["meeting_name"], fonts["title"], W - 700), font=fonts["title"], fill=TEXT)
 
     start_dt = dt.datetime.fromtimestamp(model["t0"] / 1000.0)
     active = active_participants(model, t)
@@ -363,8 +497,11 @@ def render_frame(model, t, frame_path, fonts):
     main_w = (W - MARGIN * 2 - SIDEBAR_W - GAP) if show_chat else (W - MARGIN * 2)
     sidebar_x = MARGIN + main_w + GAP
     date_text = start_dt.strftime("%d.%m.%Y %H:%M")
-    draw.text((W - MARGIN, 24), date_text, font=fonts["meta"], fill=MUTED, anchor="ra")
-    draw.text((W - MARGIN, 55), f"Участников: {len(active)}", font=fonts["meta"], fill=MUTED, anchor="ra")
+    draw.text(
+        (W - MARGIN, 32),
+        f"{date_text} · Участников: {len(active)}",
+        font=fonts["meta"], fill=MUTED, anchor="ra",
+    )
 
     # Main content area
     draw.rounded_rectangle(
@@ -388,105 +525,93 @@ def render_frame(model, t, frame_path, fonts):
             items.append({"kind": "avatar", "participant": participant})
 
     if items:
-        n = len(items)
-        cols = math.ceil(math.sqrt(n))
-        rows = math.ceil(n / cols)
-        tile_gap = 20
+        inner_x = MARGIN + 20
+        inner_y = CONTENT_Y + 20
         usable_w = main_w - 40
         usable_h = CONTENT_H - 40
-        tile_w = (usable_w - (cols - 1) * tile_gap) / cols
-        tile_h = (usable_h - (rows - 1) * tile_gap) / rows
 
-        for index, item in enumerate(items):
-            p = item["participant"]
-            row = index // cols
-            col = index % cols
-            in_row = min(cols, n - row * cols)
-            row_w = in_row * tile_w + (in_row - 1) * tile_gap
-            x0 = MARGIN + 20 + (usable_w - row_w) / 2 + col * (tile_w + tile_gap)
-            y0 = CONTENT_Y + 20 + row * (tile_h + tile_gap)
-            x1, y1 = x0 + tile_w, y0 + tile_h
+        speaking_webcams = [
+            item for item in items
+            if item["kind"] == "webcam"
+            and is_talking(model, item["participant"], t)
+        ]
+        spotlight = speaking_webcams[0] if speaking_webcams and len(items) >= 5 else None
 
-            speaking = is_talking(model, p, t)
-            border = ACCENT if speaking else PANEL_3
-            if item["kind"] == "webcam":
-                # Fill the tile with the participant's actual camera image.
-                width_i, height_i = max(1, int(tile_w)), max(1, int(tile_h))
-                frame = Image.open(item["frame"]).convert("RGB")
-                fitted = ImageOps.fit(
-                    frame, (width_i, height_i),
-                    method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
-                )
-                mask = Image.new("L", fitted.size, 0)
-                ImageDraw.Draw(mask).rounded_rectangle(
-                    [0, 0, fitted.size[0] - 1, fitted.size[1] - 1],
-                    radius=26, fill=255,
-                )
-                image.paste(fitted, (int(x0), int(y0)), mask)
+        if spotlight is not None:
+            gap = 20
+            spot_w = int(usable_w * 0.56)
+            spot_x0 = inner_x
+            spot_y0 = inner_y
+            spot_x1 = inner_x + spot_w
+            spot_y1 = inner_y + usable_h
+            draw_gallery_item(
+                image, draw, spotlight, model, t,
+                spot_x0, spot_y0, spot_x1, spot_y1, spotlight=True,
+            )
 
-                bar_h = 86
-                bar = Image.new("RGBA", (width_i, bar_h), (15, 23, 42, 205))
-                bar_mask = Image.new("L", bar.size, 0)
-                ImageDraw.Draw(bar_mask).rounded_rectangle(
-                    [0, 0, bar.size[0] - 1, bar.size[1] - 1],
-                    radius=22, fill=255,
-                )
-                image.paste(bar, (int(x0), int(y1 - bar_h)), bar_mask)
-                draw.rounded_rectangle(
-                    [x0, y0, x1, y1], radius=26, outline=border,
-                    width=7 if speaking else 3,
-                )
+            others = [item for item in items if item is not spotlight]
+            others.sort(
+                key=lambda item: 0 if (
+                    item["kind"] == "webcam"
+                    and is_talking(model, item["participant"], t)
+                ) else 1
+            )
+            max_others = 14
+            overflow_count = max(0, len(others) - max_others)
+            visible_others = others[:max_others] if overflow_count else others
+            right_slots = list(visible_others)
+            if overflow_count:
+                right_slots.append({"kind": "overflow", "count": overflow_count})
 
-                name_font = font(max(22, min(34, int(tile_h * 0.060))), bold=True)
-                info_font = font(max(16, min(22, int(tile_h * 0.040))), bold=False)
-                draw.text(
-                    (x0 + 22, y1 - bar_h + 12),
-                    fit_text(draw, p["name"], name_font, tile_w - 44),
-                    font=name_font, fill=TEXT,
+            right_x = spot_x1 + gap
+            right_w = usable_w - spot_w - gap
+            right_gap = 12
+            right_cols = 3
+            right_rows = max(1, math.ceil(len(right_slots) / right_cols))
+            right_tile_w = (right_w - (right_cols - 1) * right_gap) / right_cols
+            right_tile_h = min(
+                (usable_h - (right_rows - 1) * right_gap) / right_rows,
+                310,
+            )
+            right_grid_h = right_rows * right_tile_h + (right_rows - 1) * right_gap
+            right_y_offset = (usable_h - right_grid_h) / 2
+
+            for index, item in enumerate(right_slots):
+                row = index // right_cols
+                col = index % right_cols
+                x0 = right_x + col * (right_tile_w + right_gap)
+                y0 = inner_y + right_y_offset + row * (right_tile_h + right_gap)
+                draw_gallery_item(
+                    image, draw, item, model, t,
+                    x0, y0, x0 + right_tile_w, y0 + right_tile_h,
                 )
-                if speaking:
-                    info, info_color = "● Говорит", ACCENT
-                elif item["cam_count"] > 1:
-                    info = f"камера {item['cam_index']}/{item['cam_count']}"
-                    info_color = MUTED
-                else:
-                    info = "Модератор" if p["role"] == "MODERATOR" else "Участник"
-                    info_color = MUTED
-                draw.text(
-                    (x0 + 22, y1 - 36),
-                    fit_text(draw, info, info_font, tile_w - 44),
-                    font=info_font, fill=info_color,
-                )
+        else:
+            max_regular = 16
+            if len(items) > max_regular:
+                display_items = items[:max_regular - 1]
+                display_items.append({
+                    "kind": "overflow",
+                    "count": len(items) - (max_regular - 1),
+                })
             else:
-                fill = ACCENT_SOFT if speaking else PANEL_2
-                draw.rounded_rectangle(
-                    [x0, y0, x1, y1], radius=26, fill=fill,
-                    outline=border, width=7 if speaking else 3,
-                )
+                display_items = items
+            n = len(display_items)
+            cols = math.ceil(math.sqrt(n))
+            rows = math.ceil(n / cols)
+            tile_gap = 20
+            tile_w = (usable_w - (cols - 1) * tile_gap) / cols
+            tile_h = (usable_h - (rows - 1) * tile_gap) / rows
 
-                radius = max(42, min(tile_w, tile_h) * 0.27)
-                cx = x0 + tile_w / 2
-                cy = y0 + tile_h * 0.34
-                draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=p["color"])
-                init_font = font(max(28, int(radius * 0.72)), bold=True)
-                draw.text((cx, cy), p["initials"], font=init_font, fill="#0b1220", anchor="mm")
-
-                name_font = font(max(24, min(40, int(tile_h * 0.075))), bold=True)
-                draw.text(
-                    (cx, y0 + tile_h * 0.68),
-                    fit_text(draw, p["name"], name_font, tile_w - 36),
-                    font=name_font, fill=TEXT, anchor="mm",
-                )
-                role_font = font(max(17, min(24, int(tile_h * 0.042))), bold=False)
-                if speaking:
-                    role_text, role_color = "● Говорит", ACCENT
-                else:
-                    role_text = "Модератор" if p["role"] == "MODERATOR" else "Участник"
-                    role_color = MUTED
-                draw.text(
-                    (cx, y0 + tile_h * 0.80),
-                    fit_text(draw, role_text, role_font, tile_w - 36),
-                    font=role_font, fill=role_color, anchor="mm",
+            for index, item in enumerate(display_items):
+                row = index // cols
+                col = index % cols
+                in_row = min(cols, n - row * cols)
+                row_w = in_row * tile_w + (in_row - 1) * tile_gap
+                x0 = inner_x + (usable_w - row_w) / 2 + col * (tile_w + tile_gap)
+                y0 = inner_y + row * (tile_h + tile_gap)
+                draw_gallery_item(
+                    image, draw, item, model, t,
+                    x0, y0, x0 + tile_w, y0 + tile_h,
                 )
     else:
         waiting_font = font(34)
@@ -499,16 +624,16 @@ def render_frame(model, t, frame_path, fonts):
         sx, sy = sidebar_x, CONTENT_Y
         sw, sh = SIDEBAR_W, CONTENT_H
         draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=26, fill=PANEL, outline="#1f2937", width=2)
-        draw.text((sx + 24, sy + 22), "Чат", font=fonts["chat_title"], fill=TEXT)
+        draw.text((sx + 24, sy + 18), "Чат", font=fonts["chat_title"], fill=TEXT)
         visible_chats = [c for c in model["chats"] if c["time"] <= t]
-        draw.text((sx + sw - 24, sy + 32), str(len(visible_chats)), font=fonts["meta"], fill=MUTED, anchor="ra")
-        draw.line([sx + 24, sy + 76, sx + sw - 24, sy + 76], fill="#1f2937", width=2)
+        draw.text((sx + sw - 24, sy + 28), str(len(visible_chats)), font=fonts["meta"], fill=MUTED, anchor="ra")
+        draw.line([sx + 24, sy + 60, sx + sw - 24, sy + 60], fill="#1f2937", width=2)
 
         if not visible_chats:
             draw.text((sx + sw / 2, sy + 200), "Сообщений пока нет", font=fonts["chat_empty"], fill=MUTED, anchor="mm")
         else:
             chat_area_w = sw - 48
-            chat_area_h = sh - 110
+            chat_area_h = sh - 90
             # Keep the most recent messages that fit in the sidebar.
             blocks = []
             total_h = 0
@@ -520,7 +645,7 @@ def render_frame(model, t, frame_path, fonts):
                 blocks.append((chat, lines, height))
                 total_h += height + 14
             blocks.reverse()
-            y = sy + 96
+            y = sy + 78
             for chat, lines, height in blocks:
                 draw.rounded_rectangle(
                     [sx + 24, y, sx + sw - 24, y + height],
@@ -566,11 +691,11 @@ def main():
         extract_camera_frames(model["camera_tracks"], os.path.join(frames_dir, "camera"))
 
     fonts = {
-        "small": font(18, bold=True),
-        "title": font(38, bold=True),
-        "meta": font(22),
-        "chat_title": font(36, bold=True),
-        "chat_empty": font(22),
+        "small": font(13, bold=True),
+        "title": font(28, bold=True),
+        "meta": font(17),
+        "chat_title": font(26, bold=True),
+        "chat_empty": font(20),
         "chat_sender": font(23, bold=True),
         "chat_time": font(16),
         "chat_text": font(22),

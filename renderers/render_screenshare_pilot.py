@@ -205,10 +205,10 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
 
     draw.rectangle([0, 0, W, TOP_H], fill=PANEL)
     draw.line([0, TOP_H - 1, W, TOP_H - 1], fill="#1f2937", width=2)
-    draw.text((MARGIN, 18), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
+    draw.text((MARGIN, 10), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
     draw.text(
-        (MARGIN, 40),
-        pilot.fit_text(draw, model["meeting_name"], fonts["title"], W - 800),
+        (MARGIN, 27),
+        pilot.fit_text(draw, model["meeting_name"], fonts["title"], W - 700),
         font=fonts["title"], fill=TEXT,
     )
     start_dt = dt.datetime.fromtimestamp(model["t0"] / 1000.0)
@@ -216,13 +216,8 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     first_chat = model["chats"][0]["time"] if model["chats"] else None
     show_chat = first_chat is not None and t_abs >= first_chat
     draw.text(
-        (W - MARGIN, 24),
-        start_dt.strftime("%d.%m.%Y %H:%M"),
-        font=fonts["meta"], fill=MUTED, anchor="ra",
-    )
-    draw.text(
-        (W - MARGIN, 55),
-        f"Участников: {len(active)}",
+        (W - MARGIN, 32),
+        f"{start_dt.strftime('%d.%m.%Y %H:%M')} · Участников: {len(active)}",
         font=fonts["meta"], fill=MUTED, anchor="ra",
     )
 
@@ -300,7 +295,15 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         else:
             items.append({"kind": "avatar", "participant": participant})
 
-    items = items[:8]
+    total_items = len(items)
+    items.sort(
+        key=lambda item: 0 if pilot.is_talking(model, item["participant"], t_abs) else 1
+    )
+    if total_items > 8:
+        items = items[:7]
+        items.append({"kind": "overflow", "count": total_items - 7})
+    else:
+        items = items[:8]
     gap = 10
     tile_top = participants_y + 64
     tile_bottom = participants_y + participants_h - 12
@@ -312,6 +315,9 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         col = index % 2
         x0 = SIDEBAR_X + 20 + col * (tile_w + gap)
         y0 = tile_top + row * (tile_h + gap)
+        if item["kind"] == "overflow":
+            pilot.draw_overflow_tile(draw, item["count"], x0, y0, x0 + tile_w, y0 + tile_h)
+            continue
         speaking = pilot.is_talking(model, item["participant"], t_abs)
         draw_participant_tile(
             image, draw, item, x0, y0, x0 + tile_w, y0 + tile_h,
@@ -436,11 +442,11 @@ def main():
     print(f"screen frames: {len(screen_frames)}", flush=True)
 
     fonts = {
-        "small": pilot.font(18, bold=True),
-        "title": pilot.font(38, bold=True),
-        "meta": pilot.font(22),
-        "section": pilot.font(30, bold=True),
-        "screen_name": pilot.font(22),
+        "small": pilot.font(13, bold=True),
+        "title": pilot.font(28, bold=True),
+        "meta": pilot.font(17),
+        "section": pilot.font(24, bold=True),
+        "screen_name": pilot.font(18),
         "tile_name": pilot.font(17, bold=True),
         "chat_empty": pilot.font(20),
         "chat_sender": pilot.font(18, bold=True),
@@ -448,11 +454,11 @@ def main():
         "chat_text": pilot.font(18),
     }
     gallery_fonts = {
-        "small": pilot.font(18, bold=True),
-        "title": pilot.font(38, bold=True),
-        "meta": pilot.font(22),
-        "chat_title": pilot.font(36, bold=True),
-        "chat_empty": pilot.font(22),
+        "small": pilot.font(13, bold=True),
+        "title": pilot.font(28, bold=True),
+        "meta": pilot.font(17),
+        "chat_title": pilot.font(26, bold=True),
+        "chat_empty": pilot.font(20),
         "chat_sender": pilot.font(23, bold=True),
         "chat_time": pilot.font(16),
         "chat_text": pilot.font(22),

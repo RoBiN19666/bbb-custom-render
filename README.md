@@ -9,6 +9,13 @@ layout:
 - presentation slides — the slide timeline from `shapes.svg` is shown as the
   main content, with the same participant/chat sidebar;
 - no content — a full participant gallery with webcams and chat;
+- in the participant gallery the active speaker with a webcam gets a large
+  spotlight tile (the whole camera frame is shown with a blurred background);
+- up to 16 gallery tiles are shown; beyond that a `+N` counter replaces the
+  smallest tiles. The screen-share/slide participant sidebar shows up to 8
+  tiles, with a `+N` tile when there are more;
+- the top bar is compact: a one-line date/participant count and smaller
+  meeting/section headings;
 - recordings that have no chat events get no chat panel; when chat was used,
   the panel appears at the first message;
 - long chat sender names are clipped before the timestamp;
