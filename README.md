@@ -177,17 +177,49 @@ BigBlueButton does not have a native "stop recording when the room is quiet"
 switch. The recording ends when the meeting ends or when a moderator stops
 it.
 
-The simplest protection is a global maximum meeting length via
-`defaultMeetingDuration` (minutes) in `/etc/bigbluebutton/bbb-web.properties`.
-After that time the meeting ends and recording stops. This also caps long
-active meetings, so choose the value deliberately (for example 240 or 480
-minutes).
+The installer adds `bbb-idle-watchdog.service`. It subscribes to BBB's Redis
+event channels and checks active meetings through the BBB API.
 
-Alternatively a small live watchdog can check active meetings and end an
-idle (no speech/webcam/screen-share/chat) meeting after a configured timeout.
-The built-in `userInactivityInspectTimerInMinutes` settings are about client
-inactivity and can log out passive listeners, so test them carefully before
-enabling.
+By default a meeting is ended for all participants after **2 hours** without
+real activity:
+
+- participants talking;
+- active webcam (also cross-checked with API `videoCount`) or screen share;
+- chat messages;
+- presentation/slide/whiteboard activity, shared-notes edits, polls,
+  reactions and raised hands;
+- participant joins/leaves.
+
+Connection heartbeats, audio echo-test traffic, learning-dashboard updates and
+analytics are explicitly ignored. They are not user activity.
+
+Fail-safe behavior:
+
+- if the Redis subscription is down, ending is paused;
+- after the idle timeout, the watchdog waits another confirmation check and
+  re-reads the meeting before ending it;
+- if a webcam, talking participant or screen share is still active, it does
+  not end;
+- if any active breakout room exists, ending is paused;
+- meetings that were already running when the watchdog started or when its
+  Redis subscription reconnected are not ended automatically. This avoids
+  acting on incomplete activity history.
+
+The thresholds can be overridden with
+`BBB_IDLE_TIMEOUT_SECONDS`, `BBB_IDLE_CHECK_SECONDS` and
+`BBB_IDLE_CONFIRM_SECONDS`. For example:
+
+```bash
+sudo systemctl edit bbb-idle-watchdog.service
+# [Service]
+# Environment=BBB_IDLE_TIMEOUT_SECONDS=7200
+sudo systemctl daemon-reload
+sudo systemctl restart bbb-idle-watchdog.service
+```
+
+The watchdog uses the same checksum API access as the renderer and ends a
+meeting through the BBB `end` API. The optional global
+`defaultMeetingDuration` setting can still be used as an additional hard cap.
 
 ### Old originals
 
@@ -214,8 +246,10 @@ resources.
 
 ```bash
 journalctl -u bbb-dl.service -f
+journalctl -u bbb-idle-watchdog.service -f
 tail -f /home/bigbluebutton/bbb-custom-backfill.log
 systemctl status bbb-dl.path bbb-dl.timer
+systemctl status bbb-idle-watchdog.service
 ```
 
 Useful directories:

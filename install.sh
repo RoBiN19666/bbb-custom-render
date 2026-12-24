@@ -92,13 +92,14 @@ backup_item /etc/bbb-custom-render.conf
 backup_item /etc/systemd/system/bbb-dl.service
 backup_item /etc/systemd/system/bbb-dl.path
 backup_item /etc/systemd/system/bbb-dl.timer
+backup_item /etc/systemd/system/bbb-idle-watchdog.service
 
 if [ "$SKIP_DEPS" -eq 0 ]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y \
         python3 python3-venv python3-pip python3-pil \
-        ffmpeg fonts-dejavu-core util-linux curl
+        ffmpeg fonts-dejavu-core util-linux curl redis-tools
 fi
 
 if [ ! -x "$BBB_DL_BIN" ]; then
@@ -147,6 +148,7 @@ install -d -m 755 "$CUSTOM_DIR"
 install -m 755 "$PROJECT_DIR/renderers/render_pilot.py" "$CUSTOM_DIR/render_pilot.py"
 install -m 755 "$PROJECT_DIR/renderers/render_screenshare_pilot.py" "$CUSTOM_DIR/render_screenshare_pilot.py"
 install -m 755 "$PROJECT_DIR/renderers/activity_guard.py" "$CUSTOM_DIR/activity_guard.py"
+install -m 755 "$PROJECT_DIR/bin/idle_watchdog.py" "$CUSTOM_DIR/idle_watchdog.py"
 install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-render.sh" /usr/local/bin/run-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/backfill-bbb-custom-render.sh" /usr/local/bin/backfill-bbb-custom-render.sh
@@ -158,6 +160,7 @@ chmod 644 "$CONFIG_FILE"
 install -m 644 "$PROJECT_DIR/systemd/bbb-dl.service" /etc/systemd/system/bbb-dl.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-dl.path" /etc/systemd/system/bbb-dl.path
 install -m 644 "$PROJECT_DIR/systemd/bbb-dl.timer" /etc/systemd/system/bbb-dl.timer
+install -m 644 "$PROJECT_DIR/systemd/bbb-idle-watchdog.service" /etc/systemd/system/bbb-idle-watchdog.service
 
 install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
     /var/bigbluebutton/bbb-custom-work \
@@ -167,6 +170,7 @@ install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
 
 systemctl daemon-reload
 systemctl enable --now bbb-dl.path bbb-dl.timer
+systemctl enable --now bbb-idle-watchdog.service
 
 echo
 echo "Installation complete."
