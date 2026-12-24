@@ -128,6 +128,10 @@ than starting from the first recording again. It is written to:
 /home/bigbluebutton/bbb-custom-backfill.log
 ```
 
+The backfill systemd service is intentionally low-priority: it is capped at
+400% CPU (four cores) and 6 GB RAM, with idle I/O scheduling and `Nice=10`,
+so live conferences keep priority.
+
 Recordings whose `video.mp4` is missing/broken are skipped by the backfill
 until `bbb-dl` can rebuild them.
 
