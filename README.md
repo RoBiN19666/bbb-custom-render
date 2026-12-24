@@ -9,8 +9,10 @@ layout:
 - presentation slides — the slide timeline from `shapes.svg` is shown as the
   main content, with the same participant/chat sidebar;
 - no content — a full participant gallery with webcams and chat;
-- in the participant gallery the active speaker with a webcam gets a large
-  spotlight tile (the whole camera frame is shown with a blurred background);
+- in the participant gallery, up to four simultaneous active speakers with
+  webcams get large stage tiles (the whole camera frame is shown with a
+  blurred background); if there are more than four, the remaining speakers
+  are placed first in the compact grid;
 - up to 16 gallery tiles are shown; beyond that a `+N` counter replaces the
   smallest tiles. The screen-share/slide participant sidebar shows up to 8
   tiles, with a `+N` tile when there are more;

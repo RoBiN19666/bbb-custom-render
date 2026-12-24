@@ -390,7 +390,9 @@ def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=F
     )
     image.paste(fitted, (px, py), mask)
 
-    name_font = font(34, bold=True) if spotlight else font(
+    name_font = font(
+        max(24, min(34, int(min(tile_w, tile_h) * 0.07))), bold=True,
+    ) if spotlight else font(
         max(16, min(28, int(tile_h * 0.095))), bold=True,
     )
     info_font = font(21) if spotlight else font(
@@ -530,35 +532,69 @@ def render_frame(model, t, frame_path, fonts):
         usable_w = main_w - 40
         usable_h = CONTENT_H - 40
 
-        speaking_webcams = [
-            item for item in items
-            if item["kind"] == "webcam"
-            and is_talking(model, item["participant"], t)
-        ]
-        spotlight = speaking_webcams[0] if speaking_webcams and len(items) >= 5 else None
+        speaking_stage = []
+        stage_keys = set()
+        for item in items:
+            if item["kind"] != "webcam":
+                continue
+            if not is_talking(model, item["participant"], t):
+                continue
+            key = item["participant"]["key"]
+            if key in stage_keys:
+                continue
+            stage_keys.add(key)
+            speaking_stage.append(item)
+            if len(speaking_stage) >= 4:
+                break
 
-        if spotlight is not None:
+        others = [
+            item for item in items
+            if item["participant"]["key"] not in stage_keys
+        ]
+        has_stage = bool(speaking_stage) and bool(others) and (
+            (len(speaking_stage) >= 2 and len(items) >= 4)
+            or (len(speaking_stage) == 1 and len(items) >= 5)
+        )
+
+        if has_stage:
             gap = 20
             spot_w = int(usable_w * 0.56)
             spot_x0 = inner_x
             spot_y0 = inner_y
             spot_x1 = inner_x + spot_w
             spot_y1 = inner_y + usable_h
-            draw_gallery_item(
-                image, draw, spotlight, model, t,
-                spot_x0, spot_y0, spot_x1, spot_y1, spotlight=True,
-            )
+            stage_count = len(speaking_stage)
+            stage_cols = 1 if stage_count <= 2 else 2
+            stage_rows = stage_count if stage_count <= 2 else 2
+            stage_gap = 14
+            stage_tile_w = (spot_w - (stage_cols - 1) * stage_gap) / stage_cols
+            stage_tile_h = (usable_h - (stage_rows - 1) * stage_gap) / stage_rows
+            for index, item in enumerate(speaking_stage):
+                row = index // stage_cols
+                col = index % stage_cols
+                in_row = min(stage_cols, stage_count - row * stage_cols)
+                row_w = in_row * stage_tile_w + (in_row - 1) * stage_gap
+                x0 = spot_x0 + (spot_w - row_w) / 2 + col * (stage_tile_w + stage_gap)
+                y0 = spot_y0 + row * (stage_tile_h + stage_gap)
+                draw_gallery_item(
+                    image, draw, item, model, t,
+                    x0, y0, x0 + stage_tile_w, y0 + stage_tile_h,
+                    spotlight=True,
+                )
 
-            others = [item for item in items if item is not spotlight]
             others.sort(
                 key=lambda item: 0 if (
                     item["kind"] == "webcam"
                     and is_talking(model, item["participant"], t)
                 ) else 1
             )
-            max_others = 14
-            overflow_count = max(0, len(others) - max_others)
-            visible_others = others[:max_others] if overflow_count else others
+            max_others = 16 - stage_count
+            if len(others) > max_others:
+                visible_others = others[:max_others - 1]
+                overflow_count = len(others) - len(visible_others)
+            else:
+                visible_others = others
+                overflow_count = 0
             right_slots = list(visible_others)
             if overflow_count:
                 right_slots.append({"kind": "overflow", "count": overflow_count})
