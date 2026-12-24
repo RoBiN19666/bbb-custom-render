@@ -76,7 +76,7 @@ fi
 
 TRIM=0
 if [ "$DRY_RUN" -eq 0 ] && [ -f "$ACTIVITY_GUARD" ]; then
-    guard_json=$(python3 "$ACTIVITY_GUARD" "$RECORDING_ID")
+    guard_json=$(python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --aggressive)
     guard_rc=$?
     printf '%s\n' "$guard_json"
     if [ "$guard_rc" -eq 3 ]; then
@@ -196,7 +196,7 @@ render_segment() {
 
 if [ "$TRIM" -eq 1 ]; then
     mapfile -t TRIM_WINDOWS < <(
-        python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --windows-only
+        python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --aggressive --windows-only
     )
     if [ "${#TRIM_WINDOWS[@]}" -eq 0 ]; then
         echo "custom render failed: no trim windows for $RECORDING_ID"

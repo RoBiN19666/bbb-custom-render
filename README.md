@@ -149,18 +149,24 @@ The default guard skips a recording when:
 - it has less than 30 seconds of activity in a recording longer than 10
   minutes.
 
-If a recording is longer than 2 hours with less than 5% active time, or has
-any gap of more than 30 minutes without activity, the guard asks for a
-**trim** instead:
+For custom rendering of an existing video, every active recording is trimmed,
+not only long meetings:
 
-- active windows separated by up to 5 minutes are merged;
-- every window gets 30 seconds of padding before and after, so it does not
-  look like an abrupt cut;
+- active windows separated by up to 5 seconds are merged;
+- a pause longer than 5 seconds without activity is shortened to 5 seconds:
+  2.5 seconds before and 2.5 seconds after the active window;
 - the custom renderer renders those windows as separate segments and
-  concatenates them into one shortened video.
+  concatenates them into one shortened video;
+- this applies to short meetings too.
 
-If the source video is missing/broken, a trim cannot be made; both `bbb-dl`
-and the custom renderer skip the recording. For skipped recordings,
+The guard also runs before `bbb-dl` to avoid generating a huge source for a
+runaway meeting. Before `bbb-dl`, a recording is skipped when it has no
+meaningful activity, when it is longer than 2 hours with less than 5% active
+time, or when it has an idle gap longer than 30 minutes. If the source video
+is missing/broken, a trim cannot be made; both `bbb-dl` and the custom
+renderer skip the recording.
+
+For skipped recordings,
 `run-bbb-dl`/`run-bbb-custom-render` create a
 `/var/bigbluebutton/bbb-custom-state/<id>.skipped-idle` marker, so the next
 timer run does not retry it.

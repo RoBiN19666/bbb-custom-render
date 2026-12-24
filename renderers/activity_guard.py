@@ -35,6 +35,8 @@ MIN_LONG_RECORDING_SECONDS = 7200
 MIN_LONG_ACTIVITY_RATIO = 0.05
 TRIM_IDLE_GAP_SECONDS = 1800
 TRIM_PADDING_SECONDS = 30
+PAUSE_GAP_SECONDS = 5
+PAUSE_PADDING_SECONDS = 2.5
 
 
 def merge(intervals, gap=0.0):
@@ -178,6 +180,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("recording_id")
     parser.add_argument("--windows-only", action="store_true")
+    parser.add_argument("--aggressive", action="store_true")
     args = parser.parse_args()
     recording_id = args.recording_id
     published_dir = os.path.join(PUBLISHED_ROOT, recording_id)
@@ -191,6 +194,7 @@ def main():
     if not os.path.isfile(events_path):
         activity = []
         windows = []
+        fine_windows = []
         has_events = False
     else:
         chats, talking, shares = parse_chat_and_talking(events_path, duration)
@@ -199,14 +203,26 @@ def main():
         intervals.extend(parse_slides(published_dir, duration))
         activity = merge(intervals)
         windows = merge(activity, gap=WINDOW_GAP_SECONDS)
+        fine_windows = merge(activity, gap=PAUSE_GAP_SECONDS)
         has_events = True
-    trim_windows = merge([
+    coarse_trim_windows = merge([
         (
             max(0.0, start - TRIM_PADDING_SECONDS),
             min(duration, end + TRIM_PADDING_SECONDS),
         )
         for start, end in windows
     ])
+    fine_trim_windows = merge([
+        (
+            max(0.0, start - PAUSE_PADDING_SECONDS),
+            min(duration, end + PAUSE_PADDING_SECONDS),
+        )
+        for start, end in fine_windows
+    ])
+    trim_windows = fine_trim_windows if args.aggressive else coarse_trim_windows
+    padding_seconds = (
+        PAUSE_PADDING_SECONDS if args.aggressive else TRIM_PADDING_SECONDS
+    )
 
     active_seconds = interval_total(activity)
     ratio = active_seconds / duration if duration > 0 else 0.0
@@ -228,6 +244,10 @@ def main():
         skip = True
         trim = False
         reason = "almost_no_activity"
+    elif args.aggressive:
+        skip = False
+        trim = True
+        reason = "pauses"
     elif (
         (duration > MIN_LONG_RECORDING_SECONDS and ratio < MIN_LONG_ACTIVITY_RATIO)
         or max_idle > TRIM_IDLE_GAP_SECONDS
@@ -252,7 +272,8 @@ def main():
         "active_ratio": round(ratio, 5),
         "windows": [[round(a, 3), round(b, 3)] for a, b in trim_windows],
         "report_windows": [[round(a, 3), round(b, 3)] for a, b in windows],
-        "padding_seconds": TRIM_PADDING_SECONDS,
+        "fine_windows": [[round(a, 3), round(b, 3)] for a, b in fine_windows],
+        "padding_seconds": padding_seconds,
         "max_idle_seconds": round(max_idle, 3),
         "skip": skip,
         "trim": trim,
