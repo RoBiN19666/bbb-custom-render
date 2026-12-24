@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic bbb-dl check for missing or incomplete videos
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+Unit=bbb-dl.service
+
+[Install]
+WantedBy=timers.target

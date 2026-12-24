@@ -1,0 +1,206 @@
+#!/bin/bash
+
+# Post-process one recording after bbb-dl has produced video.mp4.
+#
+# Modes:
+#   screenshare - deskshare/deskshare.webm exists; render the shared screen
+#                 with participants/chat, falling back to the participant
+#                 gallery outside screen-share intervals.
+#   gallery     - no deskshare and the bbb-dl video is a static one-frame
+#                 picture; render participant gallery + webcams + chat.
+# Other recordings (for example, slide recordings) are deliberately skipped
+# so that their original content is not replaced.
+
+set -u
+
+RECORDING_ID="${1:-}"
+DRY_RUN=0
+FORCE=0
+if [ "${2:-}" = "--dry-run" ]; then
+    DRY_RUN=1
+elif [ "${2:-}" = "--force" ]; then
+    FORCE=1
+fi
+
+if [ -z "$RECORDING_ID" ]; then
+    echo "usage: $0 <recording-id> [--dry-run|--force]"
+    exit 2
+fi
+
+PUBLISHED_DIR="/var/bigbluebutton/published/presentation"
+RECORDING_DIR="$PUBLISHED_DIR/$RECORDING_ID"
+VIDEO="$RECORDING_DIR/video.mp4"
+RAW_DIR="/var/bigbluebutton/recording/raw/$RECORDING_ID"
+EVENTS="$RAW_DIR/events.xml"
+WORK_DIR="/var/bigbluebutton/bbb-custom-work/$RECORDING_ID"
+BACKUP_DIR="/var/bigbluebutton/bbb-custom-originals"
+STATE_DIR="/var/bigbluebutton/bbb-custom-state"
+GALLERY_RENDER="/opt/bbb-custom/render_pilot.py"
+SCREEN_RENDER="/opt/bbb-custom/render_screenshare_pilot.py"
+CUSTOM_AUDIO_FILTER="loudnorm=I=-16:TP=-1.5:LRA=11"
+
+DESKSHARE_VIDEO="$RECORDING_DIR/deskshare/deskshare.webm"
+DESKSHARE_XML="$RECORDING_DIR/deskshare.xml"
+STATE_FILE="$STATE_DIR/$RECORDING_ID.done"
+
+is_valid_video() {
+    local file="$1"
+    local duration
+
+    [ -s "$file" ] || return 1
+    duration=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
+    case "$duration" in
+        ''|*N/A*|*nan*) return 1 ;;
+    esac
+    awk -v d="$duration" 'BEGIN { exit !(d > 0.5) }' || return 1
+    ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$file" 2>/dev/null | grep -qx 'video' || return 1
+    return 0
+}
+
+if [ "$DRY_RUN" -eq 0 ] && [ "$FORCE" -eq 0 ] && [ -f "$STATE_FILE" ]; then
+    echo "custom render already done: $RECORDING_ID"
+    exit 0
+fi
+
+if [ ! -f "$RECORDING_DIR/metadata.xml" ] || ! is_valid_video "$VIDEO"; then
+    echo "custom render skipped (missing/invalid source video): $RECORDING_ID"
+    exit 0
+fi
+
+if [ ! -f "$EVENTS" ]; then
+    echo "custom render skipped (raw events missing): $RECORDING_ID"
+    exit 0
+fi
+
+MODE=""
+if [ -f "$DESKSHARE_VIDEO" ] && [ -s "$DESKSHARE_XML" ]; then
+    MODE="screenshare"
+elif [ -f "$RECORDING_DIR/shapes.svg" ] && grep -q 'svgs/slide' "$RECORDING_DIR/shapes.svg" 2>/dev/null; then
+    MODE="slides"
+else
+    vinfo=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration,nb_frames -of csv=p=0 "$VIDEO" 2>/dev/null | head -1)
+    IFS=',' read -r VDUR VFRAMES <<< "$vinfo"
+    STATIC=0
+    case "$VDUR" in
+        ''|*N*|*n*) ;;
+        *) if awk -v d="$VDUR" 'BEGIN { exit !(d < 2.0) }'; then STATIC=1; fi ;;
+    esac
+    case "$VFRAMES" in
+        ''|*N*|*n*) ;;
+        *) if [ "$VFRAMES" -le 2 ] 2>/dev/null; then STATIC=1; fi ;;
+    esac
+    IMAGE_COUNT=""
+    if [ -f "$RECORDING_DIR/shapes.svg" ]; then
+        IMAGE_COUNT=$(grep -o '<image[ >]' "$RECORDING_DIR/shapes.svg" 2>/dev/null | wc -l)
+    fi
+
+    if [ "$STATIC" -eq 1 ]; then
+        MODE="gallery"
+    elif [ -n "$IMAGE_COUNT" ] && [ "$IMAGE_COUNT" -le 1 ] 2>/dev/null; then
+        # A single image is the usual BBB logo-only shell of a meeting that
+        # has no presentation slides (for example, a webcam-only call).
+        MODE="gallery"
+    fi
+fi
+
+if [ -z "$MODE" ]; then
+    echo "custom render skipped (not screenshare and not a static recording): $RECORDING_ID"
+    if [ "$DRY_RUN" -eq 0 ]; then
+        mkdir -p "$STATE_DIR"
+        touch "$STATE_FILE"
+    fi
+    exit 0
+fi
+
+if [ "$DRY_RUN" -eq 1 ]; then
+    echo "custom render mode for $RECORDING_ID: $MODE"
+    exit 0
+fi
+
+# If a backup already exists but the state marker disappeared (crash during a
+# previous run), do not render a video that may already be the custom one.
+if [ "$FORCE" -eq 0 ] && [ -f "$BACKUP_DIR/$RECORDING_ID.mp4" ] && [ ! -f "$STATE_FILE" ]; then
+    echo "custom render skipped (backup exists without state marker): $RECORDING_ID"
+    exit 1
+fi
+
+mkdir -p "$WORK_DIR" "$BACKUP_DIR" "$STATE_DIR" || exit 1
+rm -rf "$WORK_DIR"
+mkdir -p "$WORK_DIR" || exit 1
+CUSTOM_TMP="$WORK_DIR/video.custom.mp4"
+FRAMES_DIR="$WORK_DIR/frames"
+
+if [ "$MODE" = "screenshare" ]; then
+    echo "custom render: screenshare layout for $RECORDING_ID"
+    if ! python3 "$SCREEN_RENDER" \
+        --events "$EVENTS" \
+        --video "$VIDEO" \
+        --deskshare-video "$DESKSHARE_VIDEO" \
+        --deskshare-xml "$DESKSHARE_XML" \
+        --out "$CUSTOM_TMP" \
+        --frames-dir "$FRAMES_DIR" \
+        --fallback-gallery; then
+        echo "custom render failed: $RECORDING_ID"
+        rm -rf "$WORK_DIR"
+        exit 1
+    fi
+elif [ "$MODE" = "slides" ]; then
+    echo "custom render: presentation slides layout for $RECORDING_ID"
+    if ! python3 "$SCREEN_RENDER" \
+        --events "$EVENTS" \
+        --video "$VIDEO" \
+        --slides-svg "$RECORDING_DIR/shapes.svg" \
+        --slides-video "$VIDEO" \
+        --out "$CUSTOM_TMP" \
+        --frames-dir "$FRAMES_DIR" \
+        --fallback-gallery; then
+        echo "custom render failed: $RECORDING_ID"
+        rm -rf "$WORK_DIR"
+        exit 1
+    fi
+else
+    echo "custom render: participant gallery for $RECORDING_ID"
+    if ! python3 "$GALLERY_RENDER" \
+        --events "$EVENTS" \
+        --video "$VIDEO" \
+        --out "$CUSTOM_TMP" \
+        --frames-dir "$FRAMES_DIR"; then
+        echo "custom render failed: $RECORDING_ID"
+        rm -rf "$WORK_DIR"
+        exit 1
+    fi
+fi
+
+if ! is_valid_video "$CUSTOM_TMP"; then
+    echo "custom render produced invalid video: $RECORDING_ID"
+    rm -rf "$WORK_DIR"
+    exit 1
+fi
+
+if [ ! -f "$BACKUP_DIR/$RECORDING_ID.mp4" ]; then
+    cp -a "$VIDEO" "$BACKUP_DIR/$RECORDING_ID.mp4" || {
+        echo "custom render could not back up original: $RECORDING_ID"
+        rm -rf "$WORK_DIR"
+        exit 1
+    }
+fi
+
+mv -f "$CUSTOM_TMP" "$VIDEO" || exit 1
+chmod 644 "$VIDEO" 2>/dev/null || true
+
+if ! is_valid_video "$VIDEO"; then
+    echo "custom render failed final validation: $RECORDING_ID"
+    if [ -f "$BACKUP_DIR/$RECORDING_ID.mp4" ]; then
+        cp -a "$BACKUP_DIR/$RECORDING_ID.mp4" "$VIDEO" || true
+    fi
+    rm -rf "$WORK_DIR"
+    exit 1
+fi
+
+touch "$STATE_FILE"
+# The rendered video is validated and active; old originals are removed so
+# they do not consume space after the rebuild.
+rm -f "$BACKUP_DIR/$RECORDING_ID.mp4"
+rm -rf "$WORK_DIR"
+echo "custom render done: $RECORDING_ID ($MODE)"
+exit 0

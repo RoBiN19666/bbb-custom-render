@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+#
+# Install/update the BBB custom recording renderer on a BigBlueButton host.
+#
+# Tested on Ubuntu 24.04 with BBB 3.0.17 and bbb-dl 1.0.13.
+
+set -euo pipefail
+
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BBB_USER="bigbluebutton"
+BBB_DL_VENV="/opt/bbb-dl-env/venv"
+BBB_DL_BIN="$BBB_DL_VENV/bin/bbb-dl"
+CUSTOM_DIR="/opt/bbb-custom"
+CONFIG_FILE="/etc/bbb-custom-render.conf"
+PUBLISHED_DIR="/var/bigbluebutton/published/presentation"
+BACKUP_DIR="/root/bbb-custom-render-install-$(date +%Y%m%d-%H%M%S)"
+
+SKIP_DEPS=0
+DO_BACKFILL=0
+BASE_URL_ARG="${BBB_BASE_URL:-}"
+
+usage() {
+    cat <<'EOF'
+Usage: sudo ./install.sh [options]
+
+Options:
+  --base-url URL   Full BBB playback base URL, for example:
+                   https://bbb.example/playback/presentation/2.3
+                   If omitted, the installer reads bigbluebutton.web.serverURL
+                   from /etc/bigbluebutton/bbb-web.properties.
+  --skip-deps      Do not run apt-get or pip. Useful for offline installations.
+  --backfill       Start a background backfill of existing recordings after install.
+  -h, --help       Show this help.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --base-url)
+            BASE_URL_ARG="${2:-}"
+            shift 2
+            ;;
+        --skip-deps)
+            SKIP_DEPS=1
+            shift
+            ;;
+        --backfill)
+            DO_BACKFILL=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "$(id -u)" -ne 0 ]; then
+    echo "Run this installer as root." >&2
+    exit 1
+fi
+if ! id "$BBB_USER" >/dev/null 2>&1; then
+    echo "BigBlueButton user '$BBB_USER' not found. Is BBB installed?" >&2
+    exit 1
+fi
+if [ ! -d "$PUBLISHED_DIR" ]; then
+    echo "Directory $PUBLISHED_DIR not found. Is BBB installed?" >&2
+    exit 1
+fi
+
+mkdir -p "$BACKUP_DIR"
+
+backup_item() {
+    local source="$1"
+    [ -e "$source" ] || return 0
+    local name
+    name=$(printf '%s' "$source" | sed 's#^/##; s#/#_#g')
+    cp -a "$source" "$BACKUP_DIR/$name"
+}
+
+echo "Backing up existing files to $BACKUP_DIR"
+backup_item /usr/local/bin/run-bbb-dl.sh
+backup_item /usr/local/bin/run-bbb-custom-render.sh
+backup_item /usr/local/bin/backfill-bbb-custom-render.sh
+backup_item /opt/bbb-custom
+backup_item /etc/bbb-custom-render.conf
+backup_item /etc/systemd/system/bbb-dl.service
+backup_item /etc/systemd/system/bbb-dl.path
+backup_item /etc/systemd/system/bbb-dl.timer
+
+if [ "$SKIP_DEPS" -eq 0 ]; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y \
+        python3 python3-venv python3-pip python3-pil \
+        ffmpeg fonts-dejavu-core util-linux curl
+fi
+
+if [ ! -x "$BBB_DL_BIN" ]; then
+    echo "Installing bbb-dl 1.0.13 into $BBB_DL_VENV"
+    python3 -m venv "$BBB_DL_VENV"
+    "$BBB_DL_VENV/bin/pip" install --upgrade pip setuptools wheel
+    "$BBB_DL_VENV/bin/pip" install "bbb-dl==1.0.13"
+fi
+
+if [ ! -x "$BBB_DL_VENV/bin/playwright" ]; then
+    echo "Playwright is missing in the bbb-dl venv." >&2
+    exit 1
+fi
+
+if [ ! -d /home/bigbluebutton/.cache/ms-playwright ]; then
+    echo "Installing Playwright Chromium for the bbb-dl service"
+    "$BBB_DL_VENV/bin/playwright" install-deps chromium
+    runuser -u "$BBB_USER" -- env \
+        HOME=/home/bigbluebutton \
+        "$BBB_DL_VENV/bin/playwright" install chromium
+fi
+
+CURRENT_CONFIG_BASE=""
+if [ -f "$CONFIG_FILE" ]; then
+    CURRENT_CONFIG_BASE=$(sed -n 's/^BBB_BASE_URL=//p' "$CONFIG_FILE" | tr -d '"' | tail -1 || true)
+fi
+
+BASE_URL="${BASE_URL_ARG:-$CURRENT_CONFIG_BASE}"
+if [ -z "$BASE_URL" ]; then
+    SERVER_URL=$(sed -n 's/^bigbluebutton\.web\.serverURL=//p' \
+        /etc/bigbluebutton/bbb-web.properties 2>/dev/null | tail -1 || true)
+    if [ -n "$SERVER_URL" ]; then
+        BASE_URL="${SERVER_URL%/}/playback/presentation/2.3"
+    fi
+fi
+if [ -z "$BASE_URL" ] && [ -t 0 ]; then
+    read -r -p "BBB playback base URL (https://host/playback/presentation/2.3): " BASE_URL
+fi
+if [ -z "$BASE_URL" ]; then
+    echo "Could not determine the BBB playback URL. Re-run with --base-url." >&2
+    exit 1
+fi
+BASE_URL="${BASE_URL%/}"
+
+install -d -m 755 "$CUSTOM_DIR"
+install -m 755 "$PROJECT_DIR/renderers/render_pilot.py" "$CUSTOM_DIR/render_pilot.py"
+install -m 755 "$PROJECT_DIR/renderers/render_screenshare_pilot.py" "$CUSTOM_DIR/render_screenshare_pilot.py"
+install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh
+install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-render.sh" /usr/local/bin/run-bbb-custom-render.sh
+install -m 755 "$PROJECT_DIR/bin/backfill-bbb-custom-render.sh" /usr/local/bin/backfill-bbb-custom-render.sh
+
+printf 'BBB_BASE_URL="%s"\n' "$BASE_URL" > "$CONFIG_FILE"
+chown root:root "$CONFIG_FILE"
+chmod 644 "$CONFIG_FILE"
+
+install -m 644 "$PROJECT_DIR/systemd/bbb-dl.service" /etc/systemd/system/bbb-dl.service
+install -m 644 "$PROJECT_DIR/systemd/bbb-dl.path" /etc/systemd/system/bbb-dl.path
+install -m 644 "$PROJECT_DIR/systemd/bbb-dl.timer" /etc/systemd/system/bbb-dl.timer
+
+install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
+    /var/bigbluebutton/bbb-custom-work \
+    /var/bigbluebutton/bbb-custom-originals \
+    /var/bigbluebutton/bbb-custom-state \
+    /home/bigbluebutton/bbb-dl-broken
+
+systemctl daemon-reload
+systemctl enable --now bbb-dl.path bbb-dl.timer
+
+echo
+echo "Installation complete."
+echo "Playback base URL: $BASE_URL"
+echo "New recordings will be rendered automatically."
+echo "Inspect the log with: journalctl -u bbb-dl.service -f"
+echo "Backfill existing recordings with:"
+echo "  sudo -u $BBB_USER /usr/local/bin/backfill-bbb-custom-render.sh"
+
+if [ "$DO_BACKFILL" -eq 1 ]; then
+    echo "Starting backfill in the background..."
+    runuser -u "$BBB_USER" -- bash -c \
+        'nohup /usr/local/bin/backfill-bbb-custom-render.sh >/tmp/bbb-custom-backfill.out 2>&1 &'
+fi

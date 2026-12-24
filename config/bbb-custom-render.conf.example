@@ -1,0 +1,3 @@
+# Base URL of the BigBlueButton playback presentation endpoint.
+# The recording id is appended to this URL.
+BBB_BASE_URL="https://your-bbb-domain.example/playback/presentation/2.3"

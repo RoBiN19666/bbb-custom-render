@@ -1,0 +1,176 @@
+# BigBlueButton custom recording renderer
+
+Custom MP4 renderer for BigBlueButton recordings. It takes the normal
+`bbb-dl` output and, where supported, rewrites it with a participant/chat
+layout:
+
+- screen sharing — the shared screen is the main content, with participants
+  (including webcams) and chat in a sidebar;
+- presentation slides — the slide timeline from `shapes.svg` is shown as the
+  main content, with the same participant/chat sidebar;
+- no content — a full participant gallery with webcams and chat;
+- recordings that have no chat events get no chat panel; when chat was used,
+  the panel appears at the first message;
+- long chat sender names are clipped before the timestamp;
+- audio is normalized to AAC 48 kHz stereo;
+- the original bbb-dl file is validated, replaced and removed only after the
+  new render passes validation.
+
+The renderer uses file-level data only (no BBB API calls): `events.xml`,
+`camera-*.webm`, `deskshare.webm`, `deskshare.xml`, `shapes.svg`, and the
+bbb-dl `video.mp4` that supplies the slide frames and audio.
+
+## Tested versions
+
+- Ubuntu 24.04
+- BigBlueButton 3.0.17
+- `bbb-dl` 1.0.13
+- Python 3.12, Pillow, ffmpeg 6.x
+- DejaVu Sans fonts
+
+## Requirements
+
+- An installed BigBlueButton host with the `bigbluebutton` user.
+- `/var/bigbluebutton/published/presentation` and
+  `/var/bigbluebutton/recording/raw`.
+- Root access during installation.
+- Network access during installation if `bbb-dl` is not already present.
+
+The installer can install the Python/apt dependencies and `bbb-dl` into
+`/opt/bbb-dl-env/venv`. If `bbb-dl` is already installed there, it is left
+as-is.
+
+## Install
+
+On a BigBlueButton host:
+
+```bash
+git clone <this-repository-url> bbb-custom-render
+cd bbb-custom-render
+sudo bash install.sh
+```
+
+The installer reads the public URL from
+`/etc/bigbluebutton/bbb-web.properties` (`bigbluebutton.web.serverURL`). You
+can also provide the complete playback base URL explicitly:
+
+```bash
+sudo bash install.sh \
+  --base-url https://bbb.example.com/playback/presentation/2.3
+```
+
+Useful options:
+
+```text
+--base-url URL   full BBB playback base URL
+--skip-deps      do not run apt-get/pip
+--backfill       start a background backfill of existing recordings
+--help           show help
+```
+
+The installer backs up replaced files under
+`/root/bbb-custom-render-install-<timestamp>/`.
+
+## How it works
+
+The systemd units run `/usr/local/bin/run-bbb-dl.sh`. It scans published
+recordings, uses `bbb-dl` for missing or invalid `video.mp4` files, and then
+calls `/usr/local/bin/run-bbb-custom-render.sh`.
+
+Layout selection in `run-bbb-custom-render.sh`:
+
+1. `deskshare/deskshare.webm` + `deskshare.xml` present →
+   screen-sharing layout.
+2. no desk share, but `shapes.svg` contains `svgs/slide` →
+   presentation layout.
+3. no content (for example a static/logo-only or webcam-only recording) →
+   participant gallery.
+4. otherwise the original bbb-dl video is left in place.
+
+Outside a screen-share/slide interval, layouts 1 and 2 fall back to the
+participant gallery.
+
+The files are written to:
+
+- `/opt/bbb-custom/` — renderer Python files;
+- `/var/bigbluebutton/bbb-custom-work/` — temporary frames/output;
+- `/var/bigbluebutton/bbb-custom-state/` — per-recording completion markers;
+- `/var/bigbluebutton/bbb-custom-originals/` — temporary original backup,
+  removed after a successful render.
+
+## Existing recordings / backfill
+
+New recordings are picked up by `bbb-dl.path` and the hourly
+`bbb-dl.timer`. Existing recordings are not automatically re-rendered. To
+rebuild them:
+
+```bash
+sudo -u bigbluebutton /usr/local/bin/backfill-bbb-custom-render.sh
+```
+
+This is a long-running job. It holds the `bbb-dl` lock so source files do not
+change while rendering. Progress is written to:
+
+```text
+/home/bigbluebutton/bbb-custom-backfill.log
+```
+
+Recordings whose `video.mp4` is missing/broken are skipped by the backfill
+until `bbb-dl` can rebuild them.
+
+### Old originals
+
+After a custom video is validated, its original bbb-dl `video.mp4` is removed
+(the temporary backup is deleted). This is intentional to avoid keeping two
+large videos per recording. The raw recording/events remain subject to
+BigBlueButton's own retention cleanup; once raw data is gone, re-rendering is
+no longer possible.
+
+## Configuration
+
+`/etc/bbb-custom-render.conf`:
+
+```bash
+BBB_BASE_URL="https://bbb.example/playback/presentation/2.3"
+```
+
+The `bbb-dl` service settings are in
+`/etc/systemd/system/bbb-dl.service` (memory/CPU limits). Increase
+`MemoryMax` or `CPUQuota` on a larger server if long recordings need more
+resources.
+
+## Logs and diagnostics
+
+```bash
+journalctl -u bbb-dl.service -f
+tail -f /home/bigbluebutton/bbb-custom-backfill.log
+systemctl status bbb-dl.path bbb-dl.timer
+```
+
+Useful directories:
+
+```text
+/home/bigbluebutton/bbb-dl-broken/        broken/original bbb-dl outputs
+/var/bigbluebutton/bbb-custom-state/      completed/ skipped markers
+/var/bigbluebutton/bbb-custom-work/       active frame directories
+```
+
+## Limitations
+
+- This is an add-on to BBB; it does not install BigBlueButton itself.
+- `bbb-dl` is an external GPL-2.0 project and must be installed separately
+  or by `install.sh`.
+- The presentation layout uses the slide frames already produced by
+  `bbb-dl`; it does not re-render SVG slides independently.
+- Custom rendering needs raw BBB events and raw camera/desk-share files.
+  BigBlueButton normally cleans raw data after its retention period.
+- Long recordings are CPU- and disk-heavy: the renderer builds frames at
+  5 fps and encodes a 24 fps MP4. Backfill can take hours or longer.
+- The renderer deliberately avoids touching recordings where no supported
+  layout is detected.
+
+## Uninstall
+
+Stop/disable the units and restore your previous service/script backup from
+`/root/bbb-custom-render-install-*`. Remove `/opt/bbb-custom` and
+`/usr/local/bin/run-bbb-custom-render.sh` if no longer needed.

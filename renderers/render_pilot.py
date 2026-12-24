@@ -1,0 +1,608 @@
+#!/usr/bin/env python3
+"""Pilot renderer for a BBB raw events recording.
+
+This is a visual prototype only. It builds a participant gallery from
+events.xml and displays chat messages in a sidebar. It is not connected to
+the bbb-dl service yet.
+"""
+
+import argparse
+import bisect
+import datetime as dt
+import glob
+import html
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import zlib
+from collections import defaultdict
+from xml.etree import ElementTree as ET
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+
+W, H = 1920, 1080
+RENDER_FPS = 5
+MARGIN = 40
+TOP_H = 100
+CONTENT_Y = 120
+CONTENT_H = 920
+SIDEBAR_W = 430
+GAP = 24
+MAIN_W = W - MARGIN * 2 - SIDEBAR_W - GAP
+SIDEBAR_X = MARGIN + MAIN_W + GAP
+
+BG = "#0b1220"
+PANEL = "#111827"
+PANEL_2 = "#1e293b"
+PANEL_3 = "#334155"
+TEXT = "#f8fafc"
+MUTED = "#94a3b8"
+ACCENT = "#22c55e"
+ACCENT_SOFT = "#14532d"
+
+PALETTE = [
+    "#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa",
+    "#f87171", "#22d3ee", "#fb923c", "#818cf8", "#4ade80",
+]
+
+FONT_REGULAR = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+FONT_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+
+def font(size, bold=False):
+    return ImageFont.truetype(FONT_BOLD if bold else FONT_REGULAR, size)
+
+
+def probe_duration(path):
+    out = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=nw=1:nk=1", path,
+    ], text=True)
+    return float(out.strip())
+
+
+def parse_time(event, t0):
+    value = event.findtext("timestampUTC")
+    if value:
+        return (int(value) - t0) / 1000.0
+    value = event.attrib.get("timestamp")
+    if value:
+        return int(value) / 1000.0
+    return None
+
+
+def initials(name):
+    parts = [p for p in re.split(r"\s+", name.strip()) if p]
+    if not parts:
+        return "?"
+    if len(parts) == 1:
+        return parts[0][:2].upper()
+    return (parts[0][0] + parts[1][0]).upper()
+
+
+def color_for(key):
+    return PALETTE[zlib.crc32(key.encode("utf-8")) % len(PALETTE)]
+
+
+def clean_html(value):
+    value = value or ""
+    value = html.unescape(value)
+    value = re.sub(r"<[^>]+>", " ", value)
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def wrap_text(draw, text, fnt, max_width):
+    lines = []
+    for paragraph in (text or "").splitlines() or [""]:
+        words = paragraph.split()
+        if not words:
+            lines.append("")
+            continue
+        current = words[0]
+        for word in words[1:]:
+            candidate = current + " " + word
+            if draw.textlength(candidate, font=fnt) <= max_width:
+                current = candidate
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    return lines or [""]
+
+
+def fit_text(draw, text, fnt, max_width):
+    if draw.textlength(text, font=fnt) <= max_width:
+        return text
+    suffix = "…"
+    while text and draw.textlength(text + suffix, font=fnt) > max_width:
+        text = text[:-1]
+    return (text + suffix) if text else suffix
+
+
+def active_at(interval, t):
+    return interval["start"] <= t and (interval["end"] is None or t < interval["end"])
+
+
+def talk_state(events, t):
+    if not events or t < events[0][0]:
+        return False
+    times = [e[0] for e in events]
+    idx = bisect.bisect_right(times, t) - 1
+    return bool(events[idx][1]) if idx >= 0 else False
+
+
+def load_model(events_path, raw_dir):
+    root = ET.parse(events_path).getroot()
+    events = root.findall("event")
+    meeting = root.find("meeting")
+    meeting_name = meeting.attrib.get("name", "Запись") if meeting is not None else "Запись"
+    meeting_id = root.attrib.get("meeting_id", "")
+
+    timestamps = []
+    for event in events:
+        value = event.findtext("timestampUTC")
+        if value:
+            timestamps.append(int(value))
+    t0 = min(timestamps) if timestamps else 0
+
+    join_events = []
+    leave_events = []
+    chat_events = []
+    talking_events = []
+
+    for event in events:
+        name = event.attrib.get("eventname")
+        if name == "ParticipantJoinEvent":
+            join_events.append(event)
+        elif name == "ParticipantLeftEvent":
+            leave_events.append(event)
+        elif name == "PublicChatEvent":
+            chat_events.append(event)
+        elif name == "ParticipantTalkingEvent":
+            talking_events.append(event)
+
+    participants = {}
+    user_map = {}
+    joins = []
+
+    for event in sorted(join_events, key=lambda e: parse_time(e, t0)):
+        t = parse_time(event, t0)
+        if t is None:
+            continue
+        user_id = event.findtext("userId")
+        external_id = event.findtext("externalUserId") or user_id
+        key = external_id or user_id
+        if key not in participants:
+            participants[key] = {
+                "key": key,
+                "name": event.findtext("name") or "Участник",
+                "role": event.findtext("role") or "VIEWER",
+                "first": t,
+                "color": color_for(key),
+                "initials": "",
+                "intervals": [],
+                "user_ids": set(),
+            }
+            joins.append(key)
+        p = participants[key]
+        p["name"] = event.findtext("name") or p["name"]
+        p["role"] = event.findtext("role") or p["role"]
+        p["initials"] = initials(p["name"])
+        if user_id:
+            p["user_ids"].add(user_id)
+            user_map[user_id] = p
+        p["intervals"].append({"start": t, "end": None, "user_id": user_id})
+
+    for event in sorted(leave_events, key=lambda e: parse_time(e, t0)):
+        t = parse_time(event, t0)
+        user_id = event.findtext("userId")
+        if t is None or not user_id:
+            # Voice-layer leave events have <participant>; user-level ones
+            # have <userId>. Use only the user-level event for presence.
+            continue
+        p = user_map.get(user_id)
+        if not p:
+            continue
+        for interval in p["intervals"]:
+            if interval["user_id"] == user_id and interval["end"] is None:
+                interval["end"] = t
+
+    chats = []
+    for event in chat_events:
+        t = parse_time(event, t0)
+        if t is None:
+            continue
+        sender_id = event.findtext("senderId")
+        p = user_map.get(sender_id)
+        chats.append({
+            "time": t,
+            "sender": p["name"] if p else "Участник",
+            "sender_color": p["color"] if p else MUTED,
+            "message": clean_html(event.findtext("message")),
+        })
+    chats.sort(key=lambda c: c["time"])
+
+    talking = defaultdict(list)
+    for event in talking_events:
+        t = parse_time(event, t0)
+        user_id = event.findtext("participant")
+        value = (event.findtext("talking") or "").lower() == "true"
+        if t is not None and user_id:
+            talking[user_id].append((t, value))
+    for values in talking.values():
+        values.sort(key=lambda v: v[0])
+
+    for key in joins:
+        participants[key]["intervals"].sort(key=lambda i: i["start"])
+
+    # Camera streams are recorded as one file per publishing period.  The
+    # StartWebRTCShareEvent/StopWebRTCShareEvent entries give their exact
+    # timeline.  A participant can have more than one active camera at once.
+    camera_starts = {}
+    camera_stops = {}
+    for event in events:
+        event_name = event.attrib.get("eventname")
+        if event_name not in ("StartWebRTCShareEvent", "StopWebRTCShareEvent"):
+            continue
+        filename = event.findtext("filename")
+        user_id = event.findtext("userId")
+        t = parse_time(event, t0)
+        if not filename or t is None:
+            continue
+        base = os.path.basename(filename)
+        if event_name == "StartWebRTCShareEvent":
+            if base not in camera_starts or t < camera_starts[base][0]:
+                camera_starts[base] = (t, user_id)
+        else:
+            camera_stops[base] = max(t, camera_stops.get(base, t))
+
+    camera_tracks = []
+    camera_dir = os.path.join(raw_dir, "video", meeting_id)
+    if meeting_id and os.path.isdir(camera_dir):
+        for path in sorted(glob.glob(os.path.join(camera_dir, "camera-*.webm"))):
+            base = os.path.basename(path)
+            start_info = camera_starts.get(base)
+            if start_info:
+                start, user_id = start_info
+            else:
+                match = re.search(r"-(\d{10,})\.webm$", base)
+                if not match:
+                    continue
+                start = (int(match.group(1)) - t0) / 1000.0
+                parts = base.split("-")
+                user_id = parts[1] if len(parts) > 1 else ""
+            end = camera_stops.get(base)
+            if end is None:
+                end = start + probe_duration(path)
+            participant = user_map.get(user_id)
+            if not participant or end <= start:
+                continue
+            camera_tracks.append({
+                "path": path,
+                "file": base,
+                "start": start,
+                "end": end,
+                "participant": participant,
+                "frames": [],
+            })
+
+    return {
+        "meeting_name": meeting_name,
+        "t0": t0,
+        "participants": participants,
+        "join_order": joins,
+        "chats": chats,
+        "talking": talking,
+        "camera_tracks": camera_tracks,
+    }
+
+
+def active_participants(model, t):
+    result = []
+    for key in model["join_order"]:
+        p = model["participants"][key]
+        if any(active_at(interval, t) for interval in p["intervals"]):
+            result.append(p)
+    return result
+
+
+def extract_camera_frames(camera_tracks, base_dir):
+    for index, track in enumerate(camera_tracks):
+        out_dir = os.path.join(base_dir, f"cam_{index:02d}")
+        os.makedirs(out_dir, exist_ok=True)
+        subprocess.run([
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", track["path"],
+            "-vf", f"fps={RENDER_FPS}",
+            "-q:v", "2",
+            os.path.join(out_dir, "frame_%06d.jpg"),
+        ], check=True)
+        track["frames"] = sorted(glob.glob(os.path.join(out_dir, "frame_*.jpg")))
+        print(f"camera {index}: {track['file']} -> {len(track['frames'])} frames", flush=True)
+
+
+def active_cameras_for(model, participant, t):
+    result = []
+    for track in model["camera_tracks"]:
+        if track["participant"] is not participant:
+            continue
+        if not (track["start"] <= t < track["end"]):
+            continue
+        frame_index = int((t - track["start"]) * RENDER_FPS)
+        if 0 <= frame_index < len(track["frames"]):
+            result.append((track, track["frames"][frame_index]))
+    result.sort(key=lambda item: item[0]["start"])
+    return result
+
+
+def is_talking(model, participant, t):
+    for user_id in participant["user_ids"]:
+        if talk_state(model["talking"].get(user_id, []), t):
+            return True
+    return False
+
+
+def render_frame(model, t, frame_path, fonts):
+    image = Image.new("RGB", (W, H), BG)
+    draw = ImageDraw.Draw(image)
+
+    # Top bar
+    draw.rectangle([0, 0, W, TOP_H], fill=PANEL)
+    draw.line([0, TOP_H - 1, W, TOP_H - 1], fill="#1f2937", width=2)
+    draw.text((MARGIN, 18), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
+    draw.text((MARGIN, 40), fit_text(draw, model["meeting_name"], fonts["title"], W - 700), font=fonts["title"], fill=TEXT)
+
+    start_dt = dt.datetime.fromtimestamp(model["t0"] / 1000.0)
+    active = active_participants(model, t)
+    first_chat = model["chats"][0]["time"] if model["chats"] else None
+    show_chat = first_chat is not None and t >= first_chat
+    main_w = (W - MARGIN * 2 - SIDEBAR_W - GAP) if show_chat else (W - MARGIN * 2)
+    sidebar_x = MARGIN + main_w + GAP
+    date_text = start_dt.strftime("%d.%m.%Y %H:%M")
+    draw.text((W - MARGIN, 24), date_text, font=fonts["meta"], fill=MUTED, anchor="ra")
+    draw.text((W - MARGIN, 55), f"Участников: {len(active)}", font=fonts["meta"], fill=MUTED, anchor="ra")
+
+    # Main content area
+    draw.rounded_rectangle(
+        [MARGIN, CONTENT_Y, MARGIN + main_w, CONTENT_Y + CONTENT_H],
+        radius=26, fill="#0f172a", outline="#1f2937", width=2,
+    )
+
+    items = []
+    for participant in active:
+        cameras = active_cameras_for(model, participant, t)
+        if cameras:
+            for cam_index, (track, camera_frame) in enumerate(cameras, start=1):
+                items.append({
+                    "kind": "webcam",
+                    "participant": participant,
+                    "frame": camera_frame,
+                    "cam_index": cam_index,
+                    "cam_count": len(cameras),
+                })
+        else:
+            items.append({"kind": "avatar", "participant": participant})
+
+    if items:
+        n = len(items)
+        cols = math.ceil(math.sqrt(n))
+        rows = math.ceil(n / cols)
+        tile_gap = 20
+        usable_w = main_w - 40
+        usable_h = CONTENT_H - 40
+        tile_w = (usable_w - (cols - 1) * tile_gap) / cols
+        tile_h = (usable_h - (rows - 1) * tile_gap) / rows
+
+        for index, item in enumerate(items):
+            p = item["participant"]
+            row = index // cols
+            col = index % cols
+            in_row = min(cols, n - row * cols)
+            row_w = in_row * tile_w + (in_row - 1) * tile_gap
+            x0 = MARGIN + 20 + (usable_w - row_w) / 2 + col * (tile_w + tile_gap)
+            y0 = CONTENT_Y + 20 + row * (tile_h + tile_gap)
+            x1, y1 = x0 + tile_w, y0 + tile_h
+
+            speaking = is_talking(model, p, t)
+            border = ACCENT if speaking else PANEL_3
+            if item["kind"] == "webcam":
+                # Fill the tile with the participant's actual camera image.
+                width_i, height_i = max(1, int(tile_w)), max(1, int(tile_h))
+                frame = Image.open(item["frame"]).convert("RGB")
+                fitted = ImageOps.fit(
+                    frame, (width_i, height_i),
+                    method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
+                )
+                mask = Image.new("L", fitted.size, 0)
+                ImageDraw.Draw(mask).rounded_rectangle(
+                    [0, 0, fitted.size[0] - 1, fitted.size[1] - 1],
+                    radius=26, fill=255,
+                )
+                image.paste(fitted, (int(x0), int(y0)), mask)
+
+                bar_h = 86
+                bar = Image.new("RGBA", (width_i, bar_h), (15, 23, 42, 205))
+                bar_mask = Image.new("L", bar.size, 0)
+                ImageDraw.Draw(bar_mask).rounded_rectangle(
+                    [0, 0, bar.size[0] - 1, bar.size[1] - 1],
+                    radius=22, fill=255,
+                )
+                image.paste(bar, (int(x0), int(y1 - bar_h)), bar_mask)
+                draw.rounded_rectangle(
+                    [x0, y0, x1, y1], radius=26, outline=border,
+                    width=7 if speaking else 3,
+                )
+
+                name_font = font(max(22, min(34, int(tile_h * 0.060))), bold=True)
+                info_font = font(max(16, min(22, int(tile_h * 0.040))), bold=False)
+                draw.text(
+                    (x0 + 22, y1 - bar_h + 12),
+                    fit_text(draw, p["name"], name_font, tile_w - 44),
+                    font=name_font, fill=TEXT,
+                )
+                if speaking:
+                    info, info_color = "● Говорит", ACCENT
+                elif item["cam_count"] > 1:
+                    info = f"камера {item['cam_index']}/{item['cam_count']}"
+                    info_color = MUTED
+                else:
+                    info = "Модератор" if p["role"] == "MODERATOR" else "Участник"
+                    info_color = MUTED
+                draw.text(
+                    (x0 + 22, y1 - 36),
+                    fit_text(draw, info, info_font, tile_w - 44),
+                    font=info_font, fill=info_color,
+                )
+            else:
+                fill = ACCENT_SOFT if speaking else PANEL_2
+                draw.rounded_rectangle(
+                    [x0, y0, x1, y1], radius=26, fill=fill,
+                    outline=border, width=7 if speaking else 3,
+                )
+
+                radius = max(42, min(tile_w, tile_h) * 0.27)
+                cx = x0 + tile_w / 2
+                cy = y0 + tile_h * 0.34
+                draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=p["color"])
+                init_font = font(max(28, int(radius * 0.72)), bold=True)
+                draw.text((cx, cy), p["initials"], font=init_font, fill="#0b1220", anchor="mm")
+
+                name_font = font(max(24, min(40, int(tile_h * 0.075))), bold=True)
+                draw.text(
+                    (cx, y0 + tile_h * 0.68),
+                    fit_text(draw, p["name"], name_font, tile_w - 36),
+                    font=name_font, fill=TEXT, anchor="mm",
+                )
+                role_font = font(max(17, min(24, int(tile_h * 0.042))), bold=False)
+                if speaking:
+                    role_text, role_color = "● Говорит", ACCENT
+                else:
+                    role_text = "Модератор" if p["role"] == "MODERATOR" else "Участник"
+                    role_color = MUTED
+                draw.text(
+                    (cx, y0 + tile_h * 0.80),
+                    fit_text(draw, role_text, role_font, tile_w - 36),
+                    font=role_font, fill=role_color, anchor="mm",
+                )
+    else:
+        waiting_font = font(34)
+        draw.text((MARGIN + main_w / 2, CONTENT_Y + CONTENT_H / 2),
+                  "Ожидание участников…", font=waiting_font, fill=MUTED, anchor="mm")
+
+    # Chat sidebar.  A recording that never used chat gets no chat panel at
+    # all. If chat was used anywhere, the panel appears on the first message.
+    if show_chat:
+        sx, sy = sidebar_x, CONTENT_Y
+        sw, sh = SIDEBAR_W, CONTENT_H
+        draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=26, fill=PANEL, outline="#1f2937", width=2)
+        draw.text((sx + 24, sy + 22), "Чат", font=fonts["chat_title"], fill=TEXT)
+        visible_chats = [c for c in model["chats"] if c["time"] <= t]
+        draw.text((sx + sw - 24, sy + 32), str(len(visible_chats)), font=fonts["meta"], fill=MUTED, anchor="ra")
+        draw.line([sx + 24, sy + 76, sx + sw - 24, sy + 76], fill="#1f2937", width=2)
+
+        if not visible_chats:
+            draw.text((sx + sw / 2, sy + 200), "Сообщений пока нет", font=fonts["chat_empty"], fill=MUTED, anchor="mm")
+        else:
+            chat_area_w = sw - 48
+            chat_area_h = sh - 110
+            # Keep the most recent messages that fit in the sidebar.
+            blocks = []
+            total_h = 0
+            for chat in reversed(visible_chats):
+                lines = wrap_text(draw, chat["message"], fonts["chat_text"], chat_area_w - 36)
+                height = 34 + len(lines) * 29 + 22
+                if total_h + height > chat_area_h and blocks:
+                    break
+                blocks.append((chat, lines, height))
+                total_h += height + 14
+            blocks.reverse()
+            y = sy + 96
+            for chat, lines, height in blocks:
+                draw.rounded_rectangle(
+                    [sx + 24, y, sx + sw - 24, y + height],
+                    radius=16, fill=PANEL_2, outline="#263244", width=1,
+                )
+                timestamp = dt.datetime.fromtimestamp((model["t0"] / 1000.0) + chat["time"]).strftime("%H:%M")
+                timestamp_w = draw.textlength(timestamp, font=fonts["chat_time"])
+                sender_w = max(40, sw - 92 - timestamp_w)
+                draw.text(
+                    (sx + 42, y + 12),
+                    fit_text(draw, chat["sender"], fonts["chat_sender"], sender_w),
+                    font=fonts["chat_sender"], fill=chat["sender_color"],
+                )
+                draw.text((sx + sw - 42, y + 16), timestamp, font=fonts["chat_time"], fill=MUTED, anchor="ra")
+                yy = y + 40
+                for line in lines:
+                    draw.text((sx + 42, yy), line, font=fonts["chat_text"], fill=TEXT)
+                    yy += 29
+                y += height + 14
+
+    image.save(frame_path, "JPEG", quality=90, optimize=True)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--events", required=True)
+    parser.add_argument("--video", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--frames-dir", required=True)
+    parser.add_argument("--keep-frames", action="store_true")
+    args = parser.parse_args()
+
+    raw_dir = os.path.dirname(os.path.abspath(args.events))
+    model = load_model(args.events, raw_dir)
+    duration = probe_duration(args.video)
+    frames = int(math.ceil(duration * RENDER_FPS))
+    frames_dir = args.frames_dir
+    if os.path.isdir(frames_dir):
+        shutil.rmtree(frames_dir)
+    os.makedirs(frames_dir, exist_ok=True)
+
+    if model["camera_tracks"]:
+        extract_camera_frames(model["camera_tracks"], os.path.join(frames_dir, "camera"))
+
+    fonts = {
+        "small": font(18, bold=True),
+        "title": font(38, bold=True),
+        "meta": font(22),
+        "chat_title": font(36, bold=True),
+        "chat_empty": font(22),
+        "chat_sender": font(23, bold=True),
+        "chat_time": font(16),
+        "chat_text": font(22),
+    }
+
+    for index in range(frames):
+        t = (index + 0.5) / RENDER_FPS
+        render_frame(model, t, os.path.join(frames_dir, f"frame_{index:06d}.jpg"), fonts)
+        if index % 100 == 0:
+            print(f"rendered {index}/{frames}", flush=True)
+
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    pattern = os.path.join(frames_dir, "frame_%06d.jpg")
+    cmd = [
+        "ffmpeg", "-y", "-loglevel", "warning",
+        "-framerate", str(RENDER_FPS), "-i", pattern,
+        "-i", args.video,
+        "-map", "0:v:0", "-map", "1:a:0",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-r", "24",
+        "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+        "-shortest", "-movflags", "+faststart",
+        args.out,
+    ]
+    print("encoding", flush=True)
+    subprocess.run(cmd, check=True)
+    print("done:", args.out, flush=True)
+
+    if not args.keep_frames:
+        shutil.rmtree(frames_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    main()

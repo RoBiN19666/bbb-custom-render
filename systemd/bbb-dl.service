@@ -1,0 +1,11 @@
+[Unit]
+Description=Run bbb-dl for new recordings
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/run-bbb-dl.sh
+User=bigbluebutton
+Group=bigbluebutton
+CPUQuota=100%
+MemoryMax=10G
+IOSchedulingClass=idle

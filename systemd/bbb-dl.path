@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for new recordings to render video
+
+[Path]
+PathModified=/var/bigbluebutton/published/presentation
+Unit=bbb-dl.service
+
+[Install]
+WantedBy=multi-user.target
