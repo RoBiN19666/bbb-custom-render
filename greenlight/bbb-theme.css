@@ -528,6 +528,22 @@ html[data-bs-theme="dark"] #room-card .room-icon {
   background-color: rgb(202 165 95 / 16%);
 }
 
+html[data-bs-theme="dark"] #room-card {
+  background-color: #1f242d !important;
+  border: 1px solid #3a4350 !important;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 28%) !important;
+}
+
+html[data-bs-theme="dark"] #room-card:hover {
+  border-color: color-mix(in srgb, var(--brand-color, #c4a55f) 65%, #3a4350) !important;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 38%) !important;
+}
+
+html[data-bs-theme="dark"] #room-card .card-footer {
+  background-color: #1f242d !important;
+  border-top-color: #343d49 !important;
+}
+
 html[data-bs-theme="dark"] .form-control,
 html[data-bs-theme="dark"] .form-select,
 html[data-bs-theme="dark"] .input-group-text {
