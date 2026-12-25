@@ -1,0 +1,8 @@
+[Unit]
+Description=Retry failed custom recording renders
+
+[Service]
+Type=oneshot
+User=bigbluebutton
+Group=bigbluebutton
+ExecStart=/usr/local/bin/run-bbb-custom-retry.sh

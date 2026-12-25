@@ -1,5 +1,7 @@
 #!/bin/bash
 
+RECORDING_TARGET="${1:-}"
+
 # Папка, где лежат обработанные презентации
 PUBLISHED_DIR="/var/bigbluebutton/published/presentation"
 BBB_DL="/opt/bbb-dl-env/venv/bin/bbb-dl"
@@ -70,6 +72,9 @@ failures=0
 for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
     RECORDING_DIR="${RECORDING_DIR%/}"
     RECORDING_ID=$(basename "$RECORDING_DIR")
+    if [ -n "$RECORDING_TARGET" ] && [ "$RECORDING_ID" != "$RECORDING_TARGET" ]; then
+        continue
+    fi
     VIDEO="$RECORDING_DIR/video.mp4"
     TMP_VIDEO="$RECORDING_DIR/video.part.mp4"
 

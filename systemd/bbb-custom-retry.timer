@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically process failed recording retries
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=5s
+Unit=bbb-custom-retry.service
+
+[Install]
+WantedBy=timers.target

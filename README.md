@@ -33,6 +33,9 @@ layout:
 - Greenlight has an optional dark theme with the system preference as the
   initial default and a switch next to the user menu; the choice is persisted
   in the browser;
+- failed renders get a "Перерендерить" action in the admin recordings table;
+  it queues the recording again, using the existing bbb-dl source or rebuilding
+  the source when it is missing;
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
   source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
@@ -110,8 +113,8 @@ exists, the installer also installs `video-button.js`, `bbb-theme.js` and
 `bbb-theme.css` there and adds the script/stylesheet tags to the Greenlight
 layout (a backup of the layout is kept). Use
 `GREENLIGHT_CUSTOM_DIR=/path/to/custom` for a different location. The
-`/bbb-custom-status/` nginx location is installed and nginx is reloaded
-automatically.
+`/bbb-custom-status/` and `/bbb-custom-api/` nginx locations are installed and
+nginx is reloaded automatically.
 
 The installer backs up replaced files under
 `/root/bbb-custom-render-install-<timestamp>/`.

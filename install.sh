@@ -164,9 +164,11 @@ install -m 644 "$PROJECT_DIR/renderers/render_annotations.mjs" "$CUSTOM_DIR/rend
 install -m 755 "$PROJECT_DIR/renderers/activity_guard.py" "$CUSTOM_DIR/activity_guard.py"
 install -m 755 "$PROJECT_DIR/bin/idle_watchdog.py" "$CUSTOM_DIR/idle_watchdog.py"
 install -m 755 "$PROJECT_DIR/bin/status_watcher.py" "$CUSTOM_DIR/status_watcher.py"
+install -m 755 "$PROJECT_DIR/bin/retry_api.py" "$CUSTOM_DIR/retry_api.py"
 install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-render.sh" /usr/local/bin/run-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/backfill-bbb-custom-render.sh" /usr/local/bin/backfill-bbb-custom-render.sh
+install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-retry.sh" /usr/local/bin/run-bbb-custom-retry.sh
 
 printf 'BBB_BASE_URL="%s"\n' "$BASE_URL" > "$CONFIG_FILE"
 chown root:root "$CONFIG_FILE"
@@ -178,6 +180,9 @@ install -m 644 "$PROJECT_DIR/systemd/bbb-dl.timer" /etc/systemd/system/bbb-dl.ti
 install -m 644 "$PROJECT_DIR/systemd/bbb-idle-watchdog.service" /etc/systemd/system/bbb-idle-watchdog.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-backfill.service" /etc/systemd/system/bbb-custom-backfill.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-status.service" /etc/systemd/system/bbb-custom-status.service
+install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry.service" /etc/systemd/system/bbb-custom-retry.service
+install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry.timer" /etc/systemd/system/bbb-custom-retry.timer
+install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry-api.service" /etc/systemd/system/bbb-custom-retry-api.service
 install -m 644 "$PROJECT_DIR/config/bbb-custom-status.nginx" \
     /etc/bigbluebutton/nginx/bbb-custom-status.nginx
 
@@ -207,7 +212,7 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
             layout_changed=1
         fi
         if ! grep -q 'video-button.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#</head>#    <script src="/video-button.js?v=20261225-5"></script>\n  </head>#' \
+            sed -i 's#</head>#    <script src="/video-button.js?v=20261225-6"></script>\n  </head>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi
@@ -234,6 +239,7 @@ install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
     /var/bigbluebutton/bbb-custom-originals \
     /var/bigbluebutton/bbb-custom-state \
     /var/bigbluebutton/bbb-custom-status \
+    /var/bigbluebutton/bbb-custom-retry \
     /home/bigbluebutton/bbb-dl-broken
 
 systemctl daemon-reload
@@ -242,6 +248,8 @@ systemctl reload nginx
 systemctl enable --now bbb-dl.path bbb-dl.timer
 systemctl enable --now bbb-idle-watchdog.service
 systemctl enable --now bbb-custom-status.service
+systemctl enable --now bbb-custom-retry-api.service
+systemctl enable --now bbb-custom-retry.timer
 systemctl enable bbb-custom-backfill.service
 
 echo

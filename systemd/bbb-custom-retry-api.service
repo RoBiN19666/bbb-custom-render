@@ -1,0 +1,13 @@
+[Unit]
+Description=Loopback API for queuing failed custom recording renders
+
+[Service]
+Type=simple
+User=bigbluebutton
+Group=bigbluebutton
+ExecStart=/usr/bin/python3 /opt/bbb-custom/retry_api.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

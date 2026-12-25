@@ -3,6 +3,7 @@
   const CLASS = 'bbb-mp4-fixed';
   const STATUS_CLASS = 'bbb-poll-status';
   const STATUS_BASE = '/bbb-custom-status';
+  const API_BASE = '/bbb-custom-api';
   const ID_RE = /[a-f0-9]{40,}-\d{10,}/gi;
 
   // Удаляем старые кнопки и наблюдатели
@@ -322,6 +323,12 @@
       return;
     }
 
+    if (state === 'skipped') {
+      statusEl.style.display = 'none';
+      statusEl.innerHTML = '';
+      return;
+    }
+
     if (progressState) {
       const label = knownPercent && percent > 0
         ? `${stage || 'Видео в обработке'} · ${Math.round(percent)}%`
@@ -340,9 +347,7 @@
 
     const label = state === 'failed'
       ? `Ошибка: ${message || 'обработка не удалась'}`
-      : state === 'skipped'
-        ? `Пропущено${message ? ': ' + message : ''}`
-        : `${stage || state}${message ? ': ' + message : ''}`;
+      : `${stage || state}${message ? ': ' + message : ''}`;
     statusEl.innerHTML =
       `<div class="small ${state === 'failed' ? 'text-danger' : 'text-muted'}" ` +
       `style="line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" ` +
@@ -365,8 +370,8 @@
       button.textContent = '⏳ Видео в обработке';
       button.title = status.stage || 'Видео в обработке';
     } else if (state === 'failed') {
-      button.disabled = true;
-      button.textContent = '⚠ Ошибка обработки';
+      button.disabled = false;
+      button.textContent = '↻ Перерендерить';
       button.title = status.message || 'Ошибка обработки';
     } else if (state === 'skipped') {
       button.disabled = true;
@@ -378,6 +383,28 @@
       button.title = '';
     }
     renderStatus(statusEl, status);
+  }
+
+  async function requestRetry(recordingId) {
+    try {
+      const response = await fetch(
+        `${API_BASE}/retry/${encodeURIComponent(recordingId)}`,
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-BBB-Retry': '1'
+          }
+        }
+      );
+      if (response.ok) return true;
+      const payload = await response.json().catch(() => ({}));
+      alert(payload.error || 'Не удалось отправить запись на перерендер.');
+    } catch (error) {
+      alert('Не удалось отправить запись на перерендер.');
+    }
+    return false;
   }
 
   async function refreshRow(row, button, statusEl) {
@@ -546,7 +573,18 @@
           button.textContent = '⏳ Проверяю видео...';
           const videoUrl = `${BBB}/playback/video/${id}/video.mp4`;
           const status = await getRecordingStatus(id);
-          if (status && ['queued', 'source', 'render', 'encoding', 'failed', 'skipped'].includes(status.state)) {
+          if (status && status.state === 'failed') {
+            if (await requestRetry(id)) {
+              applyButtonState(button, statusEl, {
+                state: 'queued',
+                percent: 0,
+                stage: 'Перезапуск рендера',
+                message: 'Ожидает повтора'
+              });
+            }
+            return;
+          }
+          if (status && ['queued', 'source', 'render', 'encoding', 'skipped'].includes(status.state)) {
             applyButtonState(button, statusEl, status);
             return;
           }
