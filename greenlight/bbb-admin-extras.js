@@ -127,7 +127,7 @@
           <h5 class="mb-0">Состояние сервера</h5>
           <button type="button" class="btn btn-sm btn-neutral" id="bbb-stats-refresh">Обновить</button>
         </div>
-        <div class="row g-3">
+        <div class="row g-3 bbb-stat-row">
           <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box bbb-stat-box-chart h-100"><div class="d-flex justify-content-between align-items-baseline"><div class="small text-muted">CPU</div><span class="bbb-stat-chart-label">5 мин</span></div><div class="bbb-stat-value" id="bbb-stat-cpu">—</div><div class="small text-muted" id="bbb-stat-cpu-sub"></div><div class="bbb-sparkline bbb-spark-cpu" id="bbb-stat-cpu-chart" aria-hidden="true"></div></div></div>
           <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box bbb-stat-box-chart h-100"><div class="d-flex justify-content-between align-items-baseline"><div class="small text-muted">ОЗУ</div><span class="bbb-stat-chart-label">5 мин</span></div><div class="bbb-stat-value" id="bbb-stat-mem">—</div><div class="small text-muted" id="bbb-stat-mem-sub"></div><div class="bbb-sparkline bbb-spark-mem" id="bbb-stat-mem-chart" aria-hidden="true"></div></div></div>
           <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box h-100"><div class="small text-muted">Диск</div><div class="bbb-stat-value" id="bbb-stat-disk">—</div><div class="small text-muted" id="bbb-stat-disk-sub"></div></div></div>

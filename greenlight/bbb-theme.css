@@ -110,6 +110,19 @@
   flex-direction: column;
 }
 
+.bbb-stat-row {
+  align-items: stretch;
+}
+
+.bbb-stat-row > [class*="col-"] {
+  display: flex;
+}
+
+.bbb-stat-row > [class*="col-"] > .bbb-stat-box {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
 .bbb-stat-chart-label {
   color: var(--bs-secondary-color, #6c757d);
   font-size: 0.68rem;
