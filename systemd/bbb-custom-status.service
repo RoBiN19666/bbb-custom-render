@@ -14,7 +14,7 @@ ProtectHome=read-only
 PrivateTmp=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
-ReadWritePaths=/var/bigbluebutton/bbb-custom-status
+ReadWritePaths=/var/bigbluebutton/bbb-custom-status /var/bigbluebutton/bbb-custom-state
 MemoryMax=256M
 
 [Install]

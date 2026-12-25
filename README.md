@@ -234,6 +234,11 @@ so live conferences keep priority.
 Recordings whose `video.mp4` is missing/broken are skipped by the backfill
 until `bbb-dl` can rebuild them.
 
+The status watcher also checks newly published recordings that have no
+status or source video yet. If the activity guard reports no activity, it
+writes the skipped status and marker immediately, so the admin UI shows
+"Пропущено" even while another render holds the `bbb-dl` lock.
+
 ## Idle / runaway recordings
 
 `activity_guard.py` runs before `bbb-dl` and before custom rendering. It

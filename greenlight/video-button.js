@@ -326,7 +326,9 @@
       renderStatus(statusEl, null);
       return;
     }
-    if (['done', 'failed', 'skipped', 'not_ready'].includes(state)) {
+    // not_ready is temporary: a background worker or the status watcher can
+    // turn it into skipped/done without a page reload.
+    if (['done', 'failed', 'skipped'].includes(state)) {
       button.dataset.finalState = '1';
     } else {
       delete button.dataset.finalState;

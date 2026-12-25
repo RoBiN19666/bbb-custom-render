@@ -10,6 +10,8 @@ import glob
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 
 import render_status
@@ -19,8 +21,14 @@ STATUS_DIR = "/var/bigbluebutton/bbb-custom-status"
 QUEUE_FILE = os.path.join(STATUS_DIR, "queue.json")
 PUBLISHED_DIR = "/var/bigbluebutton/published/presentation"
 RETRY_DIR = "/var/bigbluebutton/bbb-custom-retry"
+STATE_DIR = "/var/bigbluebutton/bbb-custom-state"
+IDLE_GUARD = "/opt/bbb-custom/activity_guard.py"
 STALE_PROCESSING_SECONDS = 900
 ORPHAN_CLEANUP_INTERVAL = 60
+IDLE_SCAN_INTERVAL = 60
+IDLE_SCAN_GRACE_SECONDS = 120
+IDLE_GUARD_TIMEOUT = 60
+RECORDING_RE = re.compile(r"^[A-Fa-f0-9]{40,}-\d{10,}$")
 
 
 def active_bbbdl_recording():
@@ -161,6 +169,108 @@ def orphan_status_ids(statuses, active_ids=()):
     return result
 
 
+def idle_candidates(statuses, active_ids=(), now=None):
+    """Find newly published recordings that no renderer has looked at yet.
+
+    The full rebuild loop can hold the bbb-dl lock for hours.  Recordings
+    created during that time have no status file and would otherwise look
+    like "video not ready" in the admin UI even when they are completely
+    idle.  Only recordings without a video, status, done marker, or active
+    process are candidates; the activity guard decides whether to skip.
+    """
+
+    now = time.time() if now is None else now
+    known = {
+        status.get("recording")
+        for status in statuses
+        if status.get("recording")
+    }
+    active = {recording for recording in active_ids if recording}
+    try:
+        names = os.listdir(PUBLISHED_DIR)
+    except OSError:
+        return []
+
+    result = []
+    for recording in names:
+        if (recording in known or recording in active
+                or not RECORDING_RE.match(recording)):
+            continue
+        directory = os.path.join(PUBLISHED_DIR, recording)
+        metadata = os.path.join(directory, "metadata.xml")
+        if not os.path.isdir(directory) or not os.path.isfile(metadata):
+            continue
+        if os.path.isfile(os.path.join(directory, "video.mp4")):
+            continue
+        if os.path.isfile(os.path.join(STATE_DIR, recording + ".done")):
+            continue
+        try:
+            modified = max(
+                os.path.getmtime(directory),
+                os.path.getmtime(metadata),
+            )
+        except OSError:
+            continue
+        if now - modified < IDLE_SCAN_GRACE_SECONDS:
+            continue
+        result.append((recording, modified))
+    return result
+
+
+def mark_idle_recordings(candidates, cache=None):
+    """Write skipped status/marker for candidates that the guard considers idle."""
+
+    changed = []
+    for recording, modified in candidates:
+        if cache is not None and cache.get(recording) == modified:
+            continue
+        marker = os.path.join(STATE_DIR, recording + ".skipped-idle")
+        skip = os.path.isfile(marker)
+        if not skip:
+            try:
+                result = subprocess.run(
+                    [sys.executable, IDLE_GUARD, recording],
+                    capture_output=True,
+                    text=True,
+                    timeout=IDLE_GUARD_TIMEOUT,
+                )
+            except (OSError, subprocess.SubprocessError) as error:
+                print(
+                    "idle scan failed for %s: %s" % (recording, error),
+                    flush=True,
+                )
+                if cache is not None:
+                    cache[recording] = modified
+                continue
+            if result.returncode not in (0, 2, 3):
+                print(
+                    "idle scan error for %s: rc=%s %s"
+                    % (recording, result.returncode, (result.stderr or "").strip()),
+                    flush=True,
+                )
+            skip = result.returncode == 3
+        if cache is not None:
+            cache[recording] = modified
+        if not skip:
+            continue
+        try:
+            os.makedirs(STATE_DIR, exist_ok=True)
+            if not os.path.isfile(marker):
+                open(marker, "a").close()
+        except OSError:
+            pass
+        render_status.write_status(
+            os.path.join(STATUS_DIR, recording + ".json"),
+            recording,
+            "skipped",
+            0,
+            "Пропущено",
+            "Нет активности",
+        )
+        changed.append(recording)
+    return changed
+
+
 def write_queue(statuses):
     counts = {
         "done": 0,
@@ -206,6 +316,8 @@ def write_queue(statuses):
 def main():
     os.makedirs(STATUS_DIR, exist_ok=True)
     last_housekeeping = 0.0
+    last_idle_scan = 0.0
+    idle_cache = {}
     while True:
         try:
             recording = active_bbbdl_recording()
@@ -260,6 +372,17 @@ def main():
                         pass
                 statuses = read_statuses()
                 last_housekeeping = now
+            if now - last_idle_scan >= IDLE_SCAN_INTERVAL:
+                idle = idle_candidates(
+                    statuses, [recording, render_id], now,
+                )
+                if mark_idle_recordings(idle, idle_cache):
+                    statuses = read_statuses()
+                idle_cache = {
+                    recording: modified
+                    for recording, modified in idle
+                }
+                last_idle_scan = now
             write_queue(statuses)
         except Exception:
             pass
