@@ -99,10 +99,29 @@
 
   applyTheme(effectiveTheme());
 
+  let ensurePending = false;
+  function scheduleEnsure() {
+    if (ensurePending) return;
+    ensurePending = true;
+    const run = () => {
+      ensurePending = false;
+      ensureToggle();
+    };
+    if (window.requestAnimationFrame) requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+  const themeObserver = new MutationObserver(scheduleEnsure);
+  if (document.documentElement) {
+    themeObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', ensureToggle);
+    document.addEventListener('DOMContentLoaded', scheduleEnsure);
   } else {
-    ensureToggle();
+    scheduleEnsure();
   }
 
   // Greenlight is a React SPA, so the header can be remounted on navigation.

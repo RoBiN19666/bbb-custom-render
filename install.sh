@@ -216,7 +216,7 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
             "$GREENLIGHT_CUSTOM_DIR/application.html.erb.bak-video-status"
         layout_changed=0
         if ! grep -q 'bbb-theme.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#<head>#<head>\n    <script src="/bbb-theme.js?v=20261225-5"></script>#' \
+            sed -i 's#<head>#<head>\n    <script src="/bbb-theme.js?v=20261225-6"></script>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi
