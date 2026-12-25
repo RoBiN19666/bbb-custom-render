@@ -88,7 +88,7 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
     echo "Начинаю рендеринг для $RECORDING_ID..."
     rm -f "$TMP_VIDEO"
 
-    "$BBB_DL" -scv -od "$RECORDING_DIR" -f "$(basename "$TMP_VIDEO")" \
+    "$BBB_DL" -scv -sw -od "$RECORDING_DIR" -f "$(basename "$TMP_VIDEO")" \
         "$BBB_BASE_URL/$RECORDING_ID"
 
     if is_valid_video "$TMP_VIDEO"; then

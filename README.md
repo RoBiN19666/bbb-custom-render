@@ -18,11 +18,16 @@ layout:
   tiles, with a `+N` tile when there are more;
 - the top bar is compact: a one-line running date/time, elapsed video time and
   participant count, with smaller meeting/section headings;
+- the source bbb-dl video is generated with `--skip-webcam`, so its original
+  webcam overlay is not baked into slides or screen-share frames; participant
+  cameras are added by the custom renderer from raw camera files instead;
 - recordings that have no chat events get no chat panel; when chat was used,
   the panel appears at the first message;
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
   source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
+- participant webcam tiles preserve the source camera aspect ratio inside the
+  sidebar (blurred background fill instead of vertical cropping/stretching);
 - annotations drawn on uploaded presentations and documents are overlaid on
   the slides using BBB's `tldraw.json` timeline: pen and highlighter strokes,
   text, shapes, arrows, lines, sticky notes, and undo/delete events are shown

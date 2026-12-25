@@ -16,7 +16,7 @@ import subprocess
 import sys
 import xml.etree.ElementTree as ET
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render_pilot as pilot
@@ -188,15 +188,32 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
     if item["kind"] == "webcam":
         width_i, height_i = max(1, int(x1 - x0)), max(1, int(y1 - y0))
         frame = Image.open(item["frame"]).convert("RGB")
-        fitted = ImageOps.fit(
+        background = ImageOps.fit(
             frame, (width_i, height_i),
             method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
         )
-        mask = Image.new("L", fitted.size, 0)
+        background = background.filter(ImageFilter.GaussianBlur(18))
+        background = ImageEnhance.Brightness(background).enhance(0.35)
+        mask = Image.new("L", background.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle(
-            [0, 0, fitted.size[0] - 1, fitted.size[1] - 1], radius=18, fill=255,
+            [0, 0, background.size[0] - 1, background.size[1] - 1], radius=18, fill=255,
         )
-        image.paste(fitted, (int(x0), int(y0)), mask)
+        image.paste(background, (int(x0), int(y0)), mask)
+        fitted = ImageOps.contain(
+            frame, (width_i, height_i), method=Image.Resampling.LANCZOS,
+        )
+        fitted_mask = Image.new("L", fitted.size, 0)
+        ImageDraw.Draw(fitted_mask).rounded_rectangle(
+            [0, 0, fitted.size[0] - 1, fitted.size[1] - 1], radius=16, fill=255,
+        )
+        image.paste(
+            fitted,
+            (
+                int(x0 + (width_i - fitted.width) / 2),
+                int(y0 + (height_i - fitted.height) / 2),
+            ),
+            fitted_mask,
+        )
         bar_h = 34
         bar = Image.new("RGBA", (width_i, bar_h), (15, 23, 42, 215))
         bar_mask = Image.new("L", bar.size, 0)
@@ -368,12 +385,17 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     gap = 10
     tile_top = participants_y + 64
     tile_bottom = participants_y + participants_h - 12
-    tile_w = (SIDEBAR_W - 40 - gap) / 2
-    rows = max(1, math.ceil(len(items) / 2)) if items else 1
-    tile_h = (tile_bottom - tile_top - (rows - 1) * gap) / rows
+    cols = 1 if len(items) <= 2 else 2
+    tile_w = (SIDEBAR_W - 40 - (cols - 1) * gap) / cols
+    rows = max(1, math.ceil(len(items) / cols)) if items else 1
+    available_h = tile_bottom - tile_top
+    tile_h = min(
+        (available_h - (rows - 1) * gap) / rows,
+        tile_w * 0.75,
+    )
     for index, item in enumerate(items):
-        row = index // 2
-        col = index % 2
+        row = index // cols
+        col = index % cols
         x0 = SIDEBAR_X + 20 + col * (tile_w + gap)
         y0 = tile_top + row * (tile_h + gap)
         if item["kind"] == "overflow":
