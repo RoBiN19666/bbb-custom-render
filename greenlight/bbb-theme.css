@@ -61,6 +61,65 @@
   max-width: 128px;
 }
 
+/* Custom admin server/render tab and appearance favicon upload. */
+.bbb-admin-card {
+  border-color: var(--bs-border-color, #e5e7eb);
+}
+
+.bbb-stat-box {
+  padding: 12px;
+  border: 1px solid var(--bs-border-color, #e5e7eb);
+  border-radius: 10px;
+  background: var(--bs-tertiary-bg, #f8f9fa);
+}
+
+.bbb-stat-value {
+  font-size: 1.2rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.bbb-service-badge {
+  font-weight: 500;
+  font-size: 0.68rem;
+}
+
+.bbb-queue-progress .progress-bar,
+.bbb-server-panel .progress-bar {
+  background-color: var(--brand-color, #b99a55);
+}
+
+.bbb-admin-log {
+  height: 420px;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid #303642;
+  border-radius: 8px;
+  background: #111318;
+  color: #d9e1ec;
+  font-size: 0.76rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.bbb-favicon-card {
+  padding: 14px;
+  border: 1px solid var(--bs-border-color, #e5e7eb);
+  border-radius: 10px;
+  background: var(--bs-tertiary-bg, #f8f9fa);
+}
+
+.bbb-favicon-preview {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border: 1px solid var(--bs-border-color, #e5e7eb);
+  border-radius: 8px;
+  background: #fff;
+}
+
 /* Theme switch next to the signed-in user menu. */
 .bbb-user-area {
   display: flex !important;

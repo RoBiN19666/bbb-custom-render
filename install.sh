@@ -165,10 +165,13 @@ install -m 755 "$PROJECT_DIR/renderers/activity_guard.py" "$CUSTOM_DIR/activity_
 install -m 755 "$PROJECT_DIR/bin/idle_watchdog.py" "$CUSTOM_DIR/idle_watchdog.py"
 install -m 755 "$PROJECT_DIR/bin/status_watcher.py" "$CUSTOM_DIR/status_watcher.py"
 install -m 755 "$PROJECT_DIR/bin/retry_api.py" "$CUSTOM_DIR/retry_api.py"
+install -m 755 "$PROJECT_DIR/bin/admin_api.py" "$CUSTOM_DIR/admin_api.py"
 install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-render.sh" /usr/local/bin/run-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/backfill-bbb-custom-render.sh" /usr/local/bin/backfill-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-retry.sh" /usr/local/bin/run-bbb-custom-retry.sh
+install -m 755 "$PROJECT_DIR/bin/cleanup-bbb-old-recordings.sh" /usr/local/bin/cleanup-bbb-old-recordings.sh
+install -m 755 "$PROJECT_DIR/bin/cleanup-bbb-deleted.sh" /usr/local/bin/cleanup-bbb-deleted.sh
 
 printf 'BBB_BASE_URL="%s"\n' "$BASE_URL" > "$CONFIG_FILE"
 chown root:root "$CONFIG_FILE"
@@ -183,6 +186,7 @@ install -m 644 "$PROJECT_DIR/systemd/bbb-custom-status.service" /etc/systemd/sys
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry.service" /etc/systemd/system/bbb-custom-retry.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry.timer" /etc/systemd/system/bbb-custom-retry.timer
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry-api.service" /etc/systemd/system/bbb-custom-retry-api.service
+install -m 644 "$PROJECT_DIR/systemd/bbb-custom-admin-api.service" /etc/systemd/system/bbb-custom-admin-api.service
 install -m 644 "$PROJECT_DIR/config/bbb-custom-status.nginx" \
     /etc/bigbluebutton/nginx/bbb-custom-status.nginx
 
@@ -194,6 +198,8 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
         "$GREENLIGHT_CUSTOM_DIR/bbb-theme.js"
     install -m 644 "$PROJECT_DIR/greenlight/bbb-theme.css" \
         "$GREENLIGHT_CUSTOM_DIR/bbb-theme.css"
+    install -m 644 "$PROJECT_DIR/greenlight/bbb-admin-extras.js" \
+        "$GREENLIGHT_CUSTOM_DIR/bbb-admin-extras.js"
     if [ ! -f "$GREENLIGHT_CUSTOM_DIR/application.html.erb" ]; then
         install -m 644 "$PROJECT_DIR/greenlight/application.html.erb" \
             "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
@@ -207,12 +213,17 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
             layout_changed=1
         fi
         if ! grep -q 'bbb-theme.css' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-3">\n  </head>#' \
+            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-4">\n  </head>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi
         if ! grep -q 'video-button.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
             sed -i 's#</head>#    <script src="/video-button.js?v=20261225-6"></script>\n  </head>#' \
+                "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
+            layout_changed=1
+        fi
+        if ! grep -q 'bbb-admin-extras.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
+            sed -i 's#</head>#    <script src="/bbb-admin-extras.js?v=20261225-3"></script>\n  </head>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi
@@ -223,6 +234,12 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
         && ! grep -q 'custom/bbb-theme.js:/usr/src/app/public/bbb-theme.js' "$GREENLIGHT_COMPOSE"; then
         cp -a "$GREENLIGHT_COMPOSE" "$GREENLIGHT_COMPOSE.bak-theme"
         sed -i '/custom\/video-button.js:\/usr\/src\/app\/public\/video-button.js/a\      - ./custom/bbb-theme.js:/usr/src/app/public/bbb-theme.js\n      - ./custom/bbb-theme.css:/usr/src/app/public/bbb-theme.css' \
+            "$GREENLIGHT_COMPOSE"
+        compose_changed=1
+    fi
+    if [ -f "$GREENLIGHT_COMPOSE" ] \
+        && ! grep -q 'custom/bbb-admin-extras.js:/usr/src/app/public/bbb-admin-extras.js' "$GREENLIGHT_COMPOSE"; then
+        sed -i '/custom\/bbb-theme.css:\/usr\/src\/app\/public\/bbb-theme.css/a\      - ./custom/bbb-admin-extras.js:/usr/src/app/public/bbb-admin-extras.js' \
             "$GREENLIGHT_COMPOSE"
         compose_changed=1
     fi
@@ -240,7 +257,17 @@ install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
     /var/bigbluebutton/bbb-custom-state \
     /var/bigbluebutton/bbb-custom-status \
     /var/bigbluebutton/bbb-custom-retry \
+    /var/bigbluebutton/bbb-custom-favicon \
     /home/bigbluebutton/bbb-dl-broken
+
+if [ ! -e /etc/cron.daily/cleanup-bbb-deleted ]; then
+    ln -s /usr/local/bin/cleanup-bbb-deleted.sh /etc/cron.daily/cleanup-bbb-deleted
+fi
+if [ ! -f /etc/cron.d/cleanup-bbb-old-recordings ] \
+    && ! crontab -l 2>/dev/null | grep -q 'cleanup-bbb-old-recordings'; then
+    install -m 644 "$PROJECT_DIR/config/cleanup-bbb-old-recordings.cron" \
+        /etc/cron.d/cleanup-bbb-old-recordings
+fi
 
 systemctl daemon-reload
 nginx -t
@@ -250,6 +277,7 @@ systemctl enable --now bbb-idle-watchdog.service
 systemctl enable --now bbb-custom-status.service
 systemctl enable --now bbb-custom-retry-api.service
 systemctl enable --now bbb-custom-retry.timer
+systemctl enable --now bbb-custom-admin-api.service
 systemctl enable bbb-custom-backfill.service
 
 echo

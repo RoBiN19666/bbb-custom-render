@@ -36,6 +36,14 @@ layout:
 - failed renders get a "Перерендерить" action in the admin recordings table;
   it queues the recording again, using the existing bbb-dl source or rebuilding
   the source when it is missing;
+- the admin panel has a "Сервер и рендер" tab with live CPU/RAM/disk/queue
+  information, service states and quick access to logs;
+- render resource limits for `bbb-dl` and background rebuilds can be changed
+  from that tab, with an automatic mode and recommended values based on the
+  installed CPU/RAM;
+- recording and trash retention periods are editable in the same tab;
+- a custom favicon can be uploaded from Greenlight's site settings
+  (Appearance), next to the branding image;
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
   source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
@@ -61,7 +69,7 @@ Live render state is published as small JSON files at
 ## Tested versions
 
 - Ubuntu 24.04
-- BigBlueButton 3.0.17
+- BigBlueButton 4.0.0 (works with the 3.0.x line as well)
 - `bbb-dl` 1.0.13
 - Python 3.12, Pillow, ffmpeg 6.x
 - DejaVu Sans fonts
@@ -80,9 +88,27 @@ The installer can install the Python/apt dependencies and `bbb-dl` into
 `/opt/bbb-dl-env/venv`. If `bbb-dl` is already installed there, it is left
 as-is.
 
+This repository is an overlay for an installed BigBlueButton 4.0.x server,
+not a fork of the complete BBB source tree. The base BBB/Greenlight
+installation remains the official one (it still needs network/VPN access in
+Russia); this repository adds the renderer, Greenlight UI, admin services and
+retention tooling on top.
+
 ## Install
 
-On a BigBlueButton host:
+On a fresh Ubuntu 24.04 host (base BBB 4.0 + this overlay):
+
+```bash
+git clone https://github.com/RoBiN19666/bbb-custom-render.git
+cd bbb-custom-render
+sudo BBB_HOSTNAME=meet.example.com BBB_EMAIL=admin@example.com \
+  BBB_VERSION=noble-400 bash bootstrap.sh
+```
+
+`bootstrap.sh` calls the official BigBlueButton installer first, then
+`install.sh`. The base installer still needs internet/VPN access.
+
+On an already installed BigBlueButton host:
 
 ```bash
 git clone https://github.com/RoBiN19666/bbb-custom-render.git
@@ -110,10 +136,10 @@ Useful options:
 
 If the default Greenlight custom directory `/root/greenlight-v3/custom`
 exists, the installer also installs `video-button.js`, `bbb-theme.js` and
-`bbb-theme.css` there and adds the script/stylesheet tags to the Greenlight
+`bbb-theme.css`, `bbb-admin-extras.js` there and adds the script/stylesheet tags to the Greenlight
 layout (a backup of the layout is kept). Use
 `GREENLIGHT_CUSTOM_DIR=/path/to/custom` for a different location. The
-`/bbb-custom-status/` and `/bbb-custom-api/` nginx locations are installed and
+`/bbb-custom-status/`, `/bbb-custom-api/` and `/bbb-custom-admin-api/` nginx locations are installed and
 nginx is reloaded automatically.
 
 The installer backs up replaced files under

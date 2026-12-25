@@ -1,0 +1,15 @@
+[Unit]
+Description=Loopback admin API for server stats, render limits, retention and favicon
+After=network.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 /opt/bbb-custom/admin_api.py
+Restart=always
+RestartSec=2
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target
