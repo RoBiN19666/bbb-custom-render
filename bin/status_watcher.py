@@ -9,6 +9,7 @@ small aggregate queue.json used by the admin download button.
 import glob
 import json
 import os
+import re
 import time
 
 import render_status
@@ -36,6 +37,45 @@ def active_bbbdl_recording():
         except (ValueError, IndexError):
             continue
     return None
+
+
+def process_start_epoch(pid):
+    try:
+        with open("/proc/%s/stat" % pid, encoding="utf-8", errors="ignore") as source:
+            fields = source.read().rsplit(")", 1)[1].split()
+        start_ticks = int(fields[19])
+        boot_time = None
+        with open("/proc/stat", encoding="utf-8") as source:
+            for line in source:
+                if line.startswith("btime "):
+                    boot_time = int(line.split()[1])
+                    break
+        if boot_time is None:
+            return 0
+        return boot_time + start_ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def active_render_process():
+    for path in glob.glob("/proc/[0-9]*/cmdline"):
+        try:
+            with open(path, "rb") as source:
+                parts = [
+                    part.decode("utf-8", "ignore")
+                    for part in source.read().split(b"\0") if part
+                ]
+        except OSError:
+            continue
+        if not any(part.endswith("/run-bbb-custom-render.sh") for part in parts):
+            continue
+        recording = next(
+            (part for part in parts if re.match(r"^[A-Fa-f0-9]{40,}-\d{10,}$", part)),
+            None,
+        )
+        if recording:
+            return recording, process_start_epoch(path.split("/")[2])
+    return None, None
 
 
 def read_statuses():
@@ -80,6 +120,7 @@ def write_queue(statuses):
                 "state": active.get("state", ""),
                 "stage": active.get("stage", ""),
                 "percent": active.get("percent", 0),
+                "started": active.get("started", 0),
             }
             if active else None
         ),
@@ -113,6 +154,27 @@ def main():
                         0,
                         "Пересборка исходника",
                         "bbb-dl",
+                    )
+                    statuses = read_statuses()
+            render_id, render_started = active_render_process()
+            if render_id and render_started:
+                current = next(
+                    (item for item in statuses if item.get("recording") == render_id),
+                    None,
+                )
+                if (
+                    current
+                    and current.get("state") in ("render", "encoding")
+                    and not current.get("started")
+                ):
+                    render_status.write_status(
+                        os.path.join(STATUS_DIR, render_id + ".json"),
+                        render_id,
+                        current.get("state", "render"),
+                        current.get("percent", 0),
+                        current.get("stage", ""),
+                        current.get("message", ""),
+                        started=render_started,
                     )
                     statuses = read_statuses()
             write_queue(statuses)

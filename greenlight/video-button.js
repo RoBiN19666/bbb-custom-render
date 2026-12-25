@@ -5,6 +5,7 @@
   const STATUS_BASE = '/bbb-custom-status';
   const API_BASE = '/bbb-custom-api';
   const ID_RE = /[a-f0-9]{40,}-\d{10,}/gi;
+  let lastQueueSample = null;
 
   // Удаляем старые кнопки и наблюдатели
   for (const name of [
@@ -294,6 +295,15 @@
     }[char]));
   }
 
+  function formatEta(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return '—';
+    const total = Math.round(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const secs = total % 60;
+    return `${hours} ч ${minutes} мин ${secs} с`;
+  }
+
   function renderStatus(statusEl, status) {
     if (!statusEl) return;
 
@@ -482,10 +492,13 @@
     summary.style.display = 'block';
     const active = queue.active;
     let activeLine = 'Очередь сейчас не выполняется';
+    let etaLine = 'Осталось примерно: —';
     let activeBar = '';
 
     if (active) {
       const percent = Number(active.percent);
+      const started = Number(active.started);
+      const now = Date.now() / 1000;
       const knownPercent = Number.isFinite(percent) && percent > 0;
       const width = knownPercent ? Math.max(2, Math.min(100, percent)) : 100;
       const striped = knownPercent ? '' : ' progress-bar-striped progress-bar-animated';
@@ -496,6 +509,32 @@
       activeBar =
         `<div class="progress mt-1" style="height:5px;max-width:420px;">` +
         `<div class="progress-bar${striped}" style="width:${width}%;"></div></div>`;
+
+      let etaSeconds = null;
+      if (Number.isFinite(percent) && percent > 0 && percent < 100) {
+        if (Number.isFinite(started) && started > 0 && now > started) {
+          etaSeconds = (now - started) * (100 - percent) / percent;
+        } else if (
+          lastQueueSample &&
+          lastQueueSample.recording === active.recording &&
+          now > lastQueueSample.time &&
+          percent > lastQueueSample.percent
+        ) {
+          const rate = (percent - lastQueueSample.percent) /
+            (now - lastQueueSample.time);
+          if (rate > 0) etaSeconds = (100 - percent) / rate;
+        }
+      }
+      if (etaSeconds !== null) {
+        etaLine = `Осталось примерно: ${formatEta(etaSeconds)}`;
+      } else if (percent >= 100) {
+        etaLine = 'Осталось примерно: 0 ч 0 мин 0 с';
+      } else {
+        etaLine = 'Осталось примерно: оценивается…';
+      }
+      lastQueueSample = { recording: active.recording, percent, time: now };
+    } else {
+      lastQueueSample = null;
     }
 
     summary.innerHTML =
@@ -508,6 +547,7 @@
       `<span>Пропущено: ${Number(queue.skipped) || 0}</span>` +
       `</div>` +
       `<div class="mt-1 text-muted">${activeLine}</div>` +
+      `<div class="small text-muted" id="bbb-queue-eta">${etaLine}</div>` +
       activeBar;
   }
 

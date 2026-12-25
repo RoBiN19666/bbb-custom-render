@@ -37,6 +37,7 @@ WORK_DIR="/var/bigbluebutton/bbb-custom-work/$RECORDING_ID"
 BACKUP_DIR="/var/bigbluebutton/bbb-custom-originals"
 STATE_DIR="/var/bigbluebutton/bbb-custom-state"
 STATUS_DIR="/var/bigbluebutton/bbb-custom-status"
+RENDER_STARTED=""
 GALLERY_RENDER="/opt/bbb-custom/render_pilot.py"
 SCREEN_RENDER="/opt/bbb-custom/render_screenshare_pilot.py"
 ACTIVITY_GUARD="/opt/bbb-custom/activity_guard.py"
@@ -71,8 +72,12 @@ write_status() {
     [ "$DRY_RUN" -eq 1 ] && return 0
     mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
     local temporary="$STATUS_DIR/.$RECORDING_ID.$$.tmp"
-    printf '{"recording":"%s","state":"%s","percent":%s,"stage":"%s","message":"%s","updated":%s}\n' \
-        "$RECORDING_ID" "$state" "$percent" "$stage" "$message" "$(date +%s)" \
+    local started_field=""
+    if [ -n "$RENDER_STARTED" ]; then
+        started_field=",\"started\":$RENDER_STARTED"
+    fi
+    printf '{"recording":"%s","state":"%s","percent":%s,"stage":"%s","message":"%s","updated":%s%s}\n' \
+        "$RECORDING_ID" "$state" "$percent" "$stage" "$message" "$(date +%s)" "$started_field" \
         > "$temporary" 2>/dev/null || return 0
     mv -f "$temporary" "$STATUS_FILE" 2>/dev/null || rm -f "$temporary"
     chmod 644 "$STATUS_FILE" 2>/dev/null || true
@@ -171,6 +176,7 @@ if [ "$DRY_RUN" -eq 1 ]; then
     exit 0
 fi
 
+RENDER_STARTED=$(date +%s)
 write_status "render" 0 "Рендер видео" "Подготовка"
 
 # If a backup already exists but the state marker disappeared (crash during a

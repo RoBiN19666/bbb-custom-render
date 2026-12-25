@@ -9,6 +9,8 @@
   border: 1px solid color-mix(in srgb, var(--brand-color, #b99a55) 28%, var(--bs-border-color, #e5e7eb));
   border-left: 3px solid var(--brand-color, #b99a55);
   border-radius: 10px;
+  padding-left: 14px;
+  padding-right: 14px;
   color: var(--bs-body-color, #212529);
   box-shadow: 0 1px 2px rgb(16 24 40 / 4%);
 }
