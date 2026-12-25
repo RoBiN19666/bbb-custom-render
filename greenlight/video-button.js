@@ -309,11 +309,12 @@
     const knownPercent = Number.isFinite(percent);
     const progressState = ['queued', 'source', 'render', 'encoding'].includes(state);
 
-    statusEl.style.display = 'inline-block';
-    statusEl.style.marginLeft = '8px';
+    statusEl.style.display = 'block';
+    statusEl.style.marginLeft = '0';
     statusEl.style.verticalAlign = 'middle';
-    statusEl.style.minWidth = '150px';
-    statusEl.style.maxWidth = '220px';
+    statusEl.style.minWidth = '0';
+    statusEl.style.width = '105px';
+    statusEl.style.maxWidth = '105px';
 
     if (state === 'done') {
       statusEl.style.display = 'none';
@@ -421,7 +422,7 @@
     if (!summary) {
       summary = document.createElement('div');
       summary.id = 'bbb-custom-queue-summary';
-      summary.className = 'alert alert-info py-2 mb-3 small';
+      summary.className = 'bbb-queue-summary py-2 mb-3 small';
       container.prepend(summary);
     }
 

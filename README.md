@@ -30,6 +30,9 @@ layout:
 - the Greenlight admin "Server recordings" page shows a queue summary and a
   per-recording status/progress bar; the MP4 download button is disabled and
   reads "Видео в обработке" until the rebuild is complete;
+- Greenlight has an optional dark theme with the system preference as the
+  initial default and a switch next to the user menu; the choice is persisted
+  in the browser;
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
   source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
@@ -103,8 +106,9 @@ Useful options:
 ```
 
 If the default Greenlight custom directory `/root/greenlight-v3/custom`
-exists, the installer also installs `video-button.js` there and adds the
-script to the Greenlight layout (a backup of the layout is kept). Use
+exists, the installer also installs `video-button.js`, `bbb-theme.js` and
+`bbb-theme.css` there and adds the script/stylesheet tags to the Greenlight
+layout (a backup of the layout is kept). Use
 `GREENLIGHT_CUSTOM_DIR=/path/to/custom` for a different location. The
 `/bbb-custom-status/` nginx location is installed and nginx is reloaded
 automatically.

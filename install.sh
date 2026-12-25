@@ -185,16 +185,46 @@ GREENLIGHT_CUSTOM_DIR="${GREENLIGHT_CUSTOM_DIR:-/root/greenlight-v3/custom}"
 if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
     install -m 644 "$PROJECT_DIR/greenlight/video-button.js" \
         "$GREENLIGHT_CUSTOM_DIR/video-button.js"
+    install -m 644 "$PROJECT_DIR/greenlight/bbb-theme.js" \
+        "$GREENLIGHT_CUSTOM_DIR/bbb-theme.js"
+    install -m 644 "$PROJECT_DIR/greenlight/bbb-theme.css" \
+        "$GREENLIGHT_CUSTOM_DIR/bbb-theme.css"
     if [ ! -f "$GREENLIGHT_CUSTOM_DIR/application.html.erb" ]; then
         install -m 644 "$PROJECT_DIR/greenlight/application.html.erb" \
             "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
-    elif ! grep -q 'video-button.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
+    else
         cp -a "$GREENLIGHT_CUSTOM_DIR/application.html.erb" \
             "$GREENLIGHT_CUSTOM_DIR/application.html.erb.bak-video-status"
-        sed -i 's#</head>#    <script src="/video-button.js?v=20261225-2"></script>\n  </head>#' \
-            "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
+        layout_changed=0
+        if ! grep -q 'bbb-theme.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
+            sed -i 's#<head>#<head>\n    <script src="/bbb-theme.js?v=20261225-3"></script>#' \
+                "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
+            layout_changed=1
+        fi
+        if ! grep -q 'bbb-theme.css' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
+            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-3">\n  </head>#' \
+                "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
+            layout_changed=1
+        fi
+        if ! grep -q 'video-button.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
+            sed -i 's#</head>#    <script src="/video-button.js?v=20261225-5"></script>\n  </head>#' \
+                "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
+            layout_changed=1
+        fi
+    fi
+    GREENLIGHT_COMPOSE="$(dirname "$GREENLIGHT_CUSTOM_DIR")/docker-compose.yml"
+    compose_changed=0
+    if [ -f "$GREENLIGHT_COMPOSE" ] \
+        && ! grep -q 'custom/bbb-theme.js:/usr/src/app/public/bbb-theme.js' "$GREENLIGHT_COMPOSE"; then
+        cp -a "$GREENLIGHT_COMPOSE" "$GREENLIGHT_COMPOSE.bak-theme"
+        sed -i '/custom\/video-button.js:\/usr\/src\/app\/public\/video-button.js/a\      - ./custom/bbb-theme.js:/usr/src/app/public/bbb-theme.js\n      - ./custom/bbb-theme.css:/usr/src/app/public/bbb-theme.css' \
+            "$GREENLIGHT_COMPOSE"
+        compose_changed=1
     fi
     if command -v docker >/dev/null 2>&1; then
+        if [ "$compose_changed" -eq 1 ]; then
+            docker compose -f "$GREENLIGHT_COMPOSE" up -d greenlight-v3 >/dev/null 2>&1 || true
+        fi
         docker restart greenlight-v3 >/dev/null 2>&1 || true
     fi
 fi
