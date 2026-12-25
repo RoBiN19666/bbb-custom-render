@@ -1,6 +1,8 @@
 location ^~ /bbb-custom-status/ {
     root /var/bigbluebutton;
     default_type application/json;
+    disable_symlinks on;
+    try_files $uri =404;
     add_header Cache-Control "no-store, no-cache, must-revalidate" always;
     add_header Pragma "no-cache" always;
 }
@@ -26,13 +28,47 @@ location ^~ /bbb-custom-admin-api/ {
     proxy_set_header X-Forwarded-Proto https;
     proxy_set_header Cookie $http_cookie;
     proxy_set_header X-BBB-Admin $http_x_bbb_admin;
-    client_max_body_size 5m;
+    client_max_body_size 8m;
 }
 
 location = /favicon.ico {
-    root /var/bigbluebutton/bbb-custom-favicon;
+    root /var/lib/bbb-custom;
     try_files /favicon.ico @bbb-favicon;
+    disable_symlinks on;
     add_header Cache-Control "no-cache, must-revalidate" always;
+}
+
+# Root-owned loopback bridge for session checks.  The admin API must not
+# trust a process that could bind Greenlight's unprivileged Docker port
+# 5050 while Greenlight is restarting.  The privileged HTTP listener is
+# owned by nginx; external clients are denied by the access list.
+location = /bbb-custom-internal/session {
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    proxy_pass http://127.0.0.1:5050/api/v1/sessions.json;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Cookie $http_cookie;
+    proxy_set_header Accept "application/json";
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+
+# Root-owned loopback bridge for the idle watchdog's BBB API calls.  The
+# checksum/secret still protects the API; the bridge avoids relying on an
+# expired public certificate or on an unprivileged bbb-web listener.
+location ^~ /bbb-custom-internal/bbb-api/ {
+    allow 127.0.0.1;
+    allow ::1;
+    deny all;
+    proxy_pass http://127.0.0.1:8090/bigbluebutton/api/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 }
 
 location @bbb-favicon {

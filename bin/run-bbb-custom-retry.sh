@@ -12,10 +12,9 @@ STATE_DIR="/var/bigbluebutton/bbb-custom-state"
 CUSTOM_RENDER="/usr/local/bin/run-bbb-custom-render.sh"
 RUN_BBB_DL="/usr/local/bin/run-bbb-dl.sh"
 LOCK_FILE="/home/bigbluebutton/bbb-dl.lock"
-LOG_FILE="/home/bigbluebutton/bbb-custom-retry.log"
+FFPROBE_TIMEOUT=30
 
 mkdir -p "$RETRY_DIR" "$STATUS_DIR"
-exec >>"$LOG_FILE" 2>&1
 
 exec 9>"$LOCK_FILE" || exit 1
 if ! flock -n 9; then
@@ -27,12 +26,12 @@ is_valid_video() {
     local duration
 
     [ -s "$file" ] || return 1
-    duration=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
+    duration=$(timeout --kill-after=5s "$FFPROBE_TIMEOUT" ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
     case "$duration" in
         ''|*N/A*|*nan*) return 1 ;;
     esac
     awk -v d="$duration" 'BEGIN { exit !(d > 0.5) }' || return 1
-    ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$file" 2>/dev/null | grep -qx 'video' || return 1
+    timeout --kill-after=5s "$FFPROBE_TIMEOUT" ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$file" 2>/dev/null | grep -qx 'video' || return 1
     return 0
 }
 
@@ -63,7 +62,9 @@ for request in "$RETRY_DIR"/*.request; do
     fi
     state=$(status_state "$status_file")
     case "$state" in
-        failed|queued) ;;
+        # The API publishes ``queued`` before the request file.  Only
+        # process requests that have passed that transition.
+        queued) ;;
         *)
             rm -f "$request"
             continue

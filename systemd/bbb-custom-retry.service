@@ -8,6 +8,14 @@ Group=bigbluebutton
 ExecStart=/usr/local/bin/run-bbb-custom-retry-daemon.sh
 Restart=always
 RestartSec=2
+Nice=10
+IOSchedulingClass=idle
+CPUQuota=100%
+MemoryMax=14G
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
 
 [Install]
 WantedBy=multi-user.target

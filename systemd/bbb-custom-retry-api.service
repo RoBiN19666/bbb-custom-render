@@ -8,6 +8,14 @@ Group=bigbluebutton
 ExecStart=/usr/bin/python3 /opt/bbb-custom/retry_api.py
 Restart=always
 RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ReadWritePaths=/var/bigbluebutton/bbb-custom-retry /var/bigbluebutton/bbb-custom-status
+MemoryMax=256M
 
 [Install]
 WantedBy=multi-user.target

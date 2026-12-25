@@ -17,6 +17,10 @@ import render_status
 
 STATUS_DIR = "/var/bigbluebutton/bbb-custom-status"
 QUEUE_FILE = os.path.join(STATUS_DIR, "queue.json")
+PUBLISHED_DIR = "/var/bigbluebutton/published/presentation"
+RETRY_DIR = "/var/bigbluebutton/bbb-custom-retry"
+STALE_PROCESSING_SECONDS = 900
+ORPHAN_CLEANUP_INTERVAL = 60
 
 
 def active_bbbdl_recording():
@@ -93,6 +97,70 @@ def read_statuses():
     return result
 
 
+def reconcile_processing(statuses, active_source, active_render, now=None):
+    """Mark abandoned processing states as failed.
+
+    A worker can be killed before it writes its final status.  The UI then
+    shows a permanent spinner and the retry API (which accepts only
+    ``failed``) cannot recover it.  Do not touch the two recordings that are
+    actually being processed.
+    """
+
+    now = time.time() if now is None else now
+    changed = []
+    for status in statuses:
+        state = status.get("state")
+        recording = status.get("recording")
+        if not recording:
+            continue
+        if state not in ("source", "render", "encoding"):
+            continue
+        if state == "source" and recording == active_source:
+            continue
+        if state in ("render", "encoding") and recording == active_render:
+            continue
+        try:
+            age = now - float(status.get("updated") or 0)
+        except (TypeError, ValueError):
+            age = STALE_PROCESSING_SECONDS + 1
+        if age < STALE_PROCESSING_SECONDS:
+            continue
+        render_status.write_status(
+            os.path.join(STATUS_DIR, recording + ".json"),
+            recording,
+            "failed",
+            0,
+            "Ошибка обработки",
+            "Процесс рендера не найден",
+        )
+        changed.append(recording)
+    return changed
+
+
+def orphan_status_ids(statuses, active_ids=()):
+    """Return terminal status IDs that no longer have a published recording."""
+
+    try:
+        published = {
+            name for name in os.listdir(PUBLISHED_DIR)
+            if os.path.isdir(os.path.join(PUBLISHED_DIR, name))
+        }
+    except OSError:
+        return []
+    active = set(active_ids)
+    result = []
+    for status in statuses:
+        recording = status.get("recording")
+        if not recording or recording in published or recording in active:
+            continue
+        if status.get("state") not in ("done", "skipped", "failed"):
+            continue
+        if os.path.isfile(os.path.join(RETRY_DIR, recording + ".request")):
+            continue
+        result.append(recording)
+    return result
+
+
 def write_queue(statuses):
     counts = {
         "done": 0,
@@ -137,6 +205,7 @@ def write_queue(statuses):
 
 def main():
     os.makedirs(STATUS_DIR, exist_ok=True)
+    last_housekeeping = 0.0
     while True:
         try:
             recording = active_bbbdl_recording()
@@ -157,6 +226,9 @@ def main():
                     )
                     statuses = read_statuses()
             render_id, render_started = active_render_process()
+            changed = reconcile_processing(statuses, recording, render_id)
+            if changed:
+                statuses = read_statuses()
             if render_id and render_started:
                 current = next(
                     (item for item in statuses if item.get("recording") == render_id),
@@ -177,6 +249,17 @@ def main():
                         started=render_started,
                     )
                     statuses = read_statuses()
+            now = time.time()
+            if now - last_housekeeping >= ORPHAN_CLEANUP_INTERVAL:
+                for orphan in orphan_status_ids(
+                    statuses, [recording, render_id],
+                ):
+                    try:
+                        os.remove(os.path.join(STATUS_DIR, orphan + ".json"))
+                    except OSError:
+                        pass
+                statuses = read_statuses()
+                last_housekeeping = now
             write_queue(statuses)
         except Exception:
             pass

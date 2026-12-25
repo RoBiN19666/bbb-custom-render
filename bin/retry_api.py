@@ -4,20 +4,20 @@
 import json
 import os
 import re
+import threading
 import time
-import urllib.error
-import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
+import admin_auth
 from render_status import write_status
 
 
 STATUS_DIR = "/var/bigbluebutton/bbb-custom-status"
 RETRY_DIR = "/var/bigbluebutton/bbb-custom-retry"
-GREENLIGHT_SESSION_URL = "http://127.0.0.1:5050/api/v1/sessions.json"
 RECORDING_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{20,}$")
+REQUEST_LOCK = threading.Lock()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -34,34 +34,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _signed_in_admin(self):
         cookie = self.headers.get("Cookie", "")
-        if not cookie:
-            return False, "Требуется вход в Greenlight"
-
-        request = urllib.request.Request(
-            GREENLIGHT_SESSION_URL,
-            headers={
-                "Cookie": cookie,
-                "Accept": "application/json",
-                "Host": self.headers.get("Host", "big.zsfond.ru"),
-                "X-Forwarded-Proto": "https",
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except (OSError, ValueError, urllib.error.URLError):
-            return False, "Greenlight недоступен"
-
-        user = payload.get("data") or {}
-        if user.get("signed_in") is not True:
-            return False, "Требуется вход в Greenlight"
-        permissions = user.get("permissions") or {}
-        allowed = str(permissions.get("ManageRecordings", "")).lower() == "true"
-        if not allowed and user.get("super_admin") is True:
-            allowed = True
-        if not allowed:
-            return False, "Недостаточно прав"
-        return True, ""
+        return admin_auth.authorize(cookie, "ManageRecordings")
 
     def do_GET(self):
         if urlparse(self.path).path == "/health":
@@ -90,43 +63,47 @@ class Handler(BaseHTTPRequestHandler):
             self._json(status, {"ok": False, "error": error})
             return
 
-        status_path = os.path.join(STATUS_DIR, recording_id + ".json")
-        try:
-            with open(status_path, encoding="utf-8") as source:
-                recording_status = json.load(source)
-        except (OSError, ValueError):
-            self._json(
-                HTTPStatus.NOT_FOUND,
-                {"ok": False, "error": "Статус записи не найден"},
-            )
-            return
+        with REQUEST_LOCK:
+            status_path = os.path.join(STATUS_DIR, recording_id + ".json")
+            try:
+                with open(status_path, encoding="utf-8") as source:
+                    recording_status = json.load(source)
+            except (OSError, ValueError):
+                self._json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "Статус записи не найден"},
+                )
+                return
 
-        if recording_status.get("state") != "failed":
-            self._json(
-                HTTPStatus.CONFLICT,
-                {"ok": False, "error": "Перезапуск доступен только для ошибки"},
-            )
-            return
+            if recording_status.get("state") != "failed":
+                self._json(
+                    HTTPStatus.CONFLICT,
+                    {"ok": False, "error": "Перезапуск доступен только для ошибки"},
+                )
+                return
 
-        os.makedirs(RETRY_DIR, exist_ok=True)
-        request_path = os.path.join(RETRY_DIR, recording_id + ".request")
-        temporary = request_path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as output:
-            json.dump(
-                {"recording": recording_id, "requested": time.time()},
-                output,
-                ensure_ascii=False,
+            os.makedirs(RETRY_DIR, exist_ok=True)
+            request_path = os.path.join(RETRY_DIR, recording_id + ".request")
+            temporary = request_path + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as output:
+                json.dump(
+                    {"recording": recording_id, "requested": time.time()},
+                    output,
+                    ensure_ascii=False,
+                )
+            # The daemon only consumes requests whose status is already
+            # ``queued``.  Publish the status first, then the request, so the
+            # worker cannot overwrite the freshly written ``queued`` state.
+            write_status(
+                status_path,
+                recording_id,
+                "queued",
+                0,
+                "Перезапуск рендера",
+                "Ожидает повтора",
             )
-        os.replace(temporary, request_path)
-        os.chmod(request_path, 0o644)
-        write_status(
-            status_path,
-            recording_id,
-            "queued",
-            0,
-            "Перезапуск рендера",
-            "Ожидает повтора",
-        )
+            os.replace(temporary, request_path)
+            os.chmod(request_path, 0o644)
         self._json(HTTPStatus.ACCEPTED, {"ok": True, "queued": True})
 
     def log_message(self, format, *args):

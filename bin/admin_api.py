@@ -2,6 +2,7 @@
 """Loopback admin API for server status, render limits, cleanup and favicon."""
 
 import base64
+import binascii
 import io
 import json
 import os
@@ -9,13 +10,13 @@ import re
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
-import urllib.error
-import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
+import admin_auth
 from PIL import Image
 
 
@@ -23,9 +24,12 @@ STATUS_DIR = "/var/bigbluebutton/bbb-custom-status"
 SETTINGS_DIR = "/etc/bbb-custom-render"
 SETTINGS_FILE = os.path.join(SETTINGS_DIR, "admin-settings.json")
 RETENTION_FILE = os.path.join(SETTINGS_DIR, "retention.conf")
-FAVICON_DIR = "/var/bigbluebutton/bbb-custom-favicon"
+FAVICON_DIR = "/var/lib/bbb-custom"
 FAVICON_FILE = os.path.join(FAVICON_DIR, "favicon.ico")
-GREENLIGHT_SESSION_URL = "http://127.0.0.1:5050/api/v1/sessions.json"
+MAX_FAVICON_BYTES = 4 * 1024 * 1024
+MAX_FAVICON_PIXELS = 16_000_000
+FAVICON_FORMATS = {"PNG", "JPEG", "WEBP", "ICO"}
+Image.MAX_IMAGE_PIXELS = MAX_FAVICON_PIXELS * 2
 
 DEFAULT_SETTINGS = {
     "render": {
@@ -51,14 +55,12 @@ LOG_UNITS = {
     "greenlight": ["docker", "logs", "--tail"],
     "cleanup-old": [],
     "cleanup-trash": [],
-    "custom-retry": [],
+    "custom-retry": ["journalctl", "-u", "bbb-custom-retry.service"],
 }
 
 LOG_FILES = {
     "cleanup-old": "/var/log/bbb-old-recordings-cleanup.log",
     "cleanup-trash": "/var/log/bbb-cleanup.log",
-    "retry": "/home/bigbluebutton/bbb-custom-retry.log",
-    "custom-retry": "/home/bigbluebutton/bbb-custom-retry.log",
 }
 
 
@@ -185,7 +187,9 @@ def system_info():
                 "bbb-custom-backfill.service",
                 "bbb-custom-status.service",
                 "bbb-custom-retry-api.service",
-                "bbb-custom-retry.timer",
+                "bbb-custom-retry.service",
+                "bbb-custom-admin-api.service",
+                "bbb-idle-watchdog.service",
                 "nginx",
             )
         },
@@ -203,8 +207,17 @@ def queue_info():
 def auto_limits(cores, ram_gb):
     bbb_dl_cores = max(1, min(2, max(1, cores // 8)))
     backfill_cores = max(1, min(8, max(1, cores // 4)))
-    bbb_dl_memory = max(2, min(14, int(ram_gb * 0.5)))
-    backfill_memory = max(2, min(8, int(ram_gb * 0.25)))
+    # Keep the two renderers inside the host's RAM, leaving a quarter for
+    # BBB itself whenever that is possible.
+    total_memory = max(1, int(ram_gb))
+    reserve = max(1, int(ram_gb * 0.25))
+    budget = max(1, total_memory - reserve)
+    bbb_dl_memory = max(1, min(14, int(budget * 0.65)))
+    backfill_memory = max(1, min(8, budget - bbb_dl_memory))
+    if bbb_dl_memory + backfill_memory > total_memory:
+        backfill_memory = max(1, total_memory - bbb_dl_memory)
+    if bbb_dl_memory + backfill_memory > total_memory:
+        bbb_dl_memory = max(1, total_memory - backfill_memory)
     return {
         "bbb_dl": {"cpu_cores": bbb_dl_cores, "memory_gb": bbb_dl_memory},
         "backfill": {"cpu_cores": backfill_cores, "memory_gb": backfill_memory},
@@ -275,7 +288,8 @@ def apply_limits(settings):
 
 def write_retention(settings):
     os.makedirs(SETTINGS_DIR, exist_ok=True)
-    with open(RETENTION_FILE, "w", encoding="utf-8") as output:
+    temporary = RETENTION_FILE + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as output:
         output.write(
             "RECORDING_RETENTION_DAYS=%d\nTRASH_RETENTION_DAYS=%d\n"
             % (
@@ -283,14 +297,27 @@ def write_retention(settings):
                 settings["retention"]["trash_days"],
             )
         )
-    os.chmod(RETENTION_FILE, 0o644)
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, RETENTION_FILE)
 
 
 def tail_file(path, lines):
     try:
-        with open(path, encoding="utf-8", errors="replace") as source:
-            content = source.readlines()
-        return "".join(content[-lines:])
+        with open(path, "rb") as source:
+            source.seek(0, os.SEEK_END)
+            position = source.tell()
+            chunks = []
+            newlines = 0
+            while position > 0 and newlines <= lines:
+                step = min(65536, position)
+                position -= step
+                source.seek(position)
+                chunk = source.read(step)
+                chunks.append(chunk)
+                newlines += chunk.count(b"\n")
+        data = b"".join(reversed(chunks))
+        text = data.decode("utf-8", "replace")
+        return "".join(text.splitlines(keepends=True)[-lines:])
     except OSError as error:
         return str(error)
 
@@ -301,10 +328,10 @@ def read_logs(name, lines):
     if name == "greenlight":
         command = ["docker", "logs", "--tail", str(lines), "greenlight-v3"]
     else:
-        command = LOG_UNITS.get(name)
+        command = list(LOG_UNITS.get(name) or [])
         if not command:
             raise ValueError("Неизвестный журнал")
-        command += ["-n", str(lines), "--no-pager", "--output=short-iso"]
+        command.extend(["-n", str(lines), "--no-pager", "--output=short-iso"])
     result = subprocess.run(
         command, capture_output=True, text=True, timeout=10,
         errors="replace",
@@ -326,32 +353,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _signed_in_admin(self):
         cookie = self.headers.get("Cookie", "")
-        if not cookie:
-            return False, "Требуется вход в Greenlight"
-        request = urllib.request.Request(
-            GREENLIGHT_SESSION_URL,
-            headers={
-                "Cookie": cookie,
-                "Accept": "application/json",
-                "Host": self.headers.get("Host", "big.zsfond.ru"),
-                "X-Forwarded-Proto": "https",
-            },
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=5) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except (OSError, ValueError, urllib.error.URLError):
-            return False, "Greenlight недоступен"
-        user = payload.get("data") or {}
-        if user.get("signed_in") is not True:
-            return False, "Требуется вход в Greenlight"
-        permissions = user.get("permissions") or {}
-        allowed = str(permissions.get("ManageSiteSettings", "")).lower() == "true"
-        if not allowed and user.get("super_admin") is True:
-            allowed = True
-        if not allowed:
-            return False, "Недостаточно прав"
-        return True, ""
+        return admin_auth.authorize(cookie, "ManageSiteSettings")
 
     def _authorized(self, write=False):
         if write and self.headers.get("X-BBB-Admin") != "1":
@@ -365,11 +367,17 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def _payload(self):
-        length = int(self.headers.get("Content-Length", "0") or 0)
-        if length > 5 * 1024 * 1024:
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except (TypeError, ValueError):
+            raise ValueError("Некорректный Content-Length")
+        if length < 0 or length > 8 * 1024 * 1024:
             raise ValueError("Слишком большой запрос")
         raw = self.rfile.read(length) if length else b"{}"
-        return json.loads(raw.decode("utf-8"))
+        payload = json.loads(raw.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("Ожидается JSON-объект")
+        return payload
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -440,9 +448,23 @@ class Handler(BaseHTTPRequestHandler):
                     }
                     incoming["render"] = render
                 settings = validate_settings(incoming, system)
-                apply_limits(settings)
-                write_retention(settings)
-                save_json(SETTINGS_FILE, settings)
+                previous = load_settings()
+                try:
+                    apply_limits(settings)
+                    write_retention(settings)
+                    save_json(SETTINGS_FILE, settings)
+                except Exception:
+                    # Do not leave a half-applied configuration behind.
+                    for action in (
+                        lambda: apply_limits(previous),
+                        lambda: write_retention(previous),
+                        lambda: save_json(SETTINGS_FILE, previous),
+                    ):
+                        try:
+                            action()
+                        except Exception:
+                            pass
+                    raise
             except (ValueError, OSError, subprocess.SubprocessError) as error:
                 self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(error)})
                 return
@@ -463,25 +485,48 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 payload = self._payload()
                 data = payload.get("data", "")
+                if not isinstance(data, str):
+                    raise ValueError("Некорректные данные изображения")
                 if "," in data:
                     data = data.split(",", 1)[1]
                 raw = base64.b64decode(data, validate=True)
-                if len(raw) > 4 * 1024 * 1024:
+                if not raw:
+                    raise ValueError("Пустой файл")
+                if len(raw) > MAX_FAVICON_BYTES:
                     raise ValueError("Файл больше 4 МБ")
-                image = Image.open(io.BytesIO(raw)).convert("RGBA")
+                with Image.open(io.BytesIO(raw)) as opened:
+                    if opened.format not in FAVICON_FORMATS:
+                        raise ValueError("Неподдерживаемый формат изображения")
+                    if opened.width * opened.height > MAX_FAVICON_PIXELS:
+                        raise ValueError("Слишком большое изображение")
+                    image = opened.convert("RGBA")
                 side = max(image.size)
                 square = Image.new("RGBA", (side, side), (0, 0, 0, 0))
                 square.paste(image, ((side - image.width) // 2, (side - image.height) // 2))
                 square.thumbnail((256, 256), Image.LANCZOS)
-                os.makedirs(FAVICON_DIR, exist_ok=True)
-                temporary = FAVICON_FILE + ".tmp"
-                square.save(
-                    temporary, format="ICO",
-                    sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+                os.makedirs(FAVICON_DIR, mode=0o755, exist_ok=True)
+                descriptor, temporary = tempfile.mkstemp(
+                    prefix=".favicon-", suffix=".tmp", dir=FAVICON_DIR,
                 )
-                os.replace(temporary, FAVICON_FILE)
-                os.chmod(FAVICON_FILE, 0o644)
-            except (ValueError, OSError, TypeError) as error:
+                os.close(descriptor)
+                try:
+                    square.save(
+                        temporary, format="ICO",
+                        sizes=[
+                            (16, 16), (32, 32), (48, 48),
+                            (64, 64), (128, 128), (256, 256),
+                        ],
+                    )
+                    os.chmod(temporary, 0o644)
+                    os.replace(temporary, FAVICON_FILE)
+                    os.chmod(FAVICON_FILE, 0o644)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+            except (
+                ValueError, OSError, TypeError, binascii.Error,
+                Image.DecompressionBombError,
+            ) as error:
                 self._json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(error)})
                 return
             self._json(
@@ -513,7 +558,7 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     os.makedirs(STATUS_DIR, exist_ok=True)
     os.makedirs(SETTINGS_DIR, exist_ok=True)
-    os.makedirs(FAVICON_DIR, exist_ok=True)
+    os.makedirs(FAVICON_DIR, mode=0o755, exist_ok=True)
     if not os.path.isfile(SETTINGS_FILE):
         save_json(SETTINGS_FILE, deep_merge(DEFAULT_SETTINGS, {}))
     if not os.path.isfile(RETENTION_FILE):

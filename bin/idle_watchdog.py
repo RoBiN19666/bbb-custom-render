@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -152,17 +153,44 @@ def read_problems():
 
 
 class BBBAPI:
+    INTERNAL_API_BASE = "http://127.0.0.1/bbb-custom-internal/bbb-api"
+
     def __init__(self):
         self.secret, self.base = read_problems()
-        self.ssl_context = ssl._create_unverified_context()
+        parsed = urllib.parse.urlsplit(self.base)
+        self.site_host = parsed.hostname or parsed.netloc
+        self.public_api_base = f"{self.base}/bigbluebutton/api"
+        self.ssl_context = ssl.create_default_context(
+            cafile=os.environ.get("BBB_API_CA_BUNDLE") or None,
+        )
 
     def call(self, method, params=None):
         params = params or {}
         query = urllib.parse.urlencode(params)
         checksum = hashlib.sha1((method + query + self.secret).encode()).hexdigest()
-        url = f"{self.base}/bigbluebutton/api/{method}?{query}&checksum={checksum}"
-        with urllib.request.urlopen(url, timeout=20, context=self.ssl_context) as response:
-            return response.read().decode("utf-8", "replace")
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            urllib.request.HTTPSHandler(context=self.ssl_context),
+        )
+        last_error = None
+        for base, host_header in (
+            (self.INTERNAL_API_BASE, self.site_host),
+            (self.public_api_base, None),
+        ):
+            url = f"{base}/{method}?{query}&checksum={checksum}"
+            headers = {"Accept": "application/xml, text/xml, */*"}
+            if host_header:
+                headers["Host"] = host_header
+            request = urllib.request.Request(url, headers=headers)
+            try:
+                with opener.open(request, timeout=20) as response:
+                    body = response.read().decode("utf-8", "replace")
+                if "<response" in body:
+                    return body
+                last_error = RuntimeError("BBB API returned a non-XML response")
+            except (OSError, urllib.error.URLError, ValueError) as error:
+                last_error = error
+        raise RuntimeError(f"BBB API unavailable: {last_error}")
 
     def get_meetings(self):
         root = ET.fromstring(self.call("getMeetings"))

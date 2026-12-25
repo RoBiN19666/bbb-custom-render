@@ -1,0 +1,9 @@
+/var/log/bbb-old-recordings-cleanup.log /var/log/bbb-cleanup.log {
+    weekly
+    rotate 8
+    compress
+    missingok
+    notifempty
+    create 0640 root root
+    size 5M
+}

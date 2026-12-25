@@ -9,6 +9,12 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=/usr/bin/python3 /opt/bbb-custom/idle_watchdog.py
 Restart=always
 RestartSec=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
 
 [Install]
 WantedBy=multi-user.target
