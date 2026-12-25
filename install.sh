@@ -158,10 +158,12 @@ install -d -m 755 "$CUSTOM_DIR"
 install -m 755 "$PROJECT_DIR/renderers/render_pilot.py" "$CUSTOM_DIR/render_pilot.py"
 install -m 755 "$PROJECT_DIR/renderers/render_screenshare_pilot.py" "$CUSTOM_DIR/render_screenshare_pilot.py"
 install -m 755 "$PROJECT_DIR/renderers/render_polls.py" "$CUSTOM_DIR/render_polls.py"
+install -m 755 "$PROJECT_DIR/renderers/render_status.py" "$CUSTOM_DIR/render_status.py"
 install -m 644 "$PROJECT_DIR/renderers/tldraw_overlay.py" "$CUSTOM_DIR/tldraw_overlay.py"
 install -m 644 "$PROJECT_DIR/renderers/render_annotations.mjs" "$CUSTOM_DIR/render_annotations.mjs"
 install -m 755 "$PROJECT_DIR/renderers/activity_guard.py" "$CUSTOM_DIR/activity_guard.py"
 install -m 755 "$PROJECT_DIR/bin/idle_watchdog.py" "$CUSTOM_DIR/idle_watchdog.py"
+install -m 755 "$PROJECT_DIR/bin/status_watcher.py" "$CUSTOM_DIR/status_watcher.py"
 install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-render.sh" /usr/local/bin/run-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/backfill-bbb-custom-render.sh" /usr/local/bin/backfill-bbb-custom-render.sh
@@ -175,16 +177,41 @@ install -m 644 "$PROJECT_DIR/systemd/bbb-dl.path" /etc/systemd/system/bbb-dl.pat
 install -m 644 "$PROJECT_DIR/systemd/bbb-dl.timer" /etc/systemd/system/bbb-dl.timer
 install -m 644 "$PROJECT_DIR/systemd/bbb-idle-watchdog.service" /etc/systemd/system/bbb-idle-watchdog.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-backfill.service" /etc/systemd/system/bbb-custom-backfill.service
+install -m 644 "$PROJECT_DIR/systemd/bbb-custom-status.service" /etc/systemd/system/bbb-custom-status.service
+install -m 644 "$PROJECT_DIR/config/bbb-custom-status.nginx" \
+    /etc/bigbluebutton/nginx/bbb-custom-status.nginx
+
+GREENLIGHT_CUSTOM_DIR="${GREENLIGHT_CUSTOM_DIR:-/root/greenlight-v3/custom}"
+if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
+    install -m 644 "$PROJECT_DIR/greenlight/video-button.js" \
+        "$GREENLIGHT_CUSTOM_DIR/video-button.js"
+    if [ ! -f "$GREENLIGHT_CUSTOM_DIR/application.html.erb" ]; then
+        install -m 644 "$PROJECT_DIR/greenlight/application.html.erb" \
+            "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
+    elif ! grep -q 'video-button.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
+        cp -a "$GREENLIGHT_CUSTOM_DIR/application.html.erb" \
+            "$GREENLIGHT_CUSTOM_DIR/application.html.erb.bak-video-status"
+        sed -i 's#</head>#    <script src="/video-button.js?v=20261225-2"></script>\n  </head>#' \
+            "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
+    fi
+    if command -v docker >/dev/null 2>&1; then
+        docker restart greenlight-v3 >/dev/null 2>&1 || true
+    fi
+fi
 
 install -d -o "$BBB_USER" -g "$BBB_USER" -m 775 \
     /var/bigbluebutton/bbb-custom-work \
     /var/bigbluebutton/bbb-custom-originals \
     /var/bigbluebutton/bbb-custom-state \
+    /var/bigbluebutton/bbb-custom-status \
     /home/bigbluebutton/bbb-dl-broken
 
 systemctl daemon-reload
+nginx -t
+systemctl reload nginx
 systemctl enable --now bbb-dl.path bbb-dl.timer
 systemctl enable --now bbb-idle-watchdog.service
+systemctl enable --now bbb-custom-status.service
 systemctl enable bbb-custom-backfill.service
 
 echo

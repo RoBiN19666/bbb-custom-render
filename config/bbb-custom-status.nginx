@@ -1,0 +1,6 @@
+location ^~ /bbb-custom-status/ {
+    root /var/bigbluebutton;
+    default_type application/json;
+    add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+    add_header Pragma "no-cache" always;
+}

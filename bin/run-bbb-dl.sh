@@ -6,6 +6,7 @@ BBB_DL="/opt/bbb-dl-env/venv/bin/bbb-dl"
 CUSTOM_RENDER="/usr/local/bin/run-bbb-custom-render.sh"
 ACTIVITY_GUARD="/opt/bbb-custom/activity_guard.py"
 CUSTOM_STATE_DIR="/var/bigbluebutton/bbb-custom-state"
+STATUS_DIR="/var/bigbluebutton/bbb-custom-status"
 BROKEN_DIR="/home/bigbluebutton/bbb-dl-broken"
 LOCK_FILE="/home/bigbluebutton/bbb-dl.lock"
 CONFIG_FILE="/etc/bbb-custom-render.conf"
@@ -48,6 +49,22 @@ is_valid_video() {
     return 0
 }
 
+write_status() {
+    local recording_id="$1"
+    local state="$2"
+    local percent="$3"
+    local stage="$4"
+    local message="${5:-}"
+
+    mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
+    local temporary="$STATUS_DIR/.$recording_id.$$.tmp"
+    printf '{"recording":"%s","state":"%s","percent":%s,"stage":"%s","message":"%s","updated":%s}\n' \
+        "$recording_id" "$state" "$percent" "$stage" "$message" "$(date +%s)" \
+        > "$temporary" 2>/dev/null || return 0
+    mv -f "$temporary" "$STATUS_DIR/$recording_id.json" 2>/dev/null || rm -f "$temporary"
+    chmod 644 "$STATUS_DIR/$recording_id.json" 2>/dev/null || true
+}
+
 failures=0
 
 for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
@@ -58,6 +75,7 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
 
     if [ -f "$CUSTOM_STATE_DIR/$RECORDING_ID.skipped-idle" ]; then
         echo "Пропуск idle-записи: $RECORDING_ID"
+        write_status "$RECORDING_ID" "skipped" 0 "Пропущено" "Нет активности"
         continue
     fi
 
@@ -80,12 +98,14 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
         if [ "$guard_rc" -eq 2 ] || [ "$guard_rc" -eq 3 ]; then
             mkdir -p "$CUSTOM_STATE_DIR"
             touch "$CUSTOM_STATE_DIR/$RECORDING_ID.skipped-idle"
+            write_status "$RECORDING_ID" "skipped" 0 "Пропущено" "Нет активности"
             echo "Запись без активности или с очень большим простоем, рендер пропущен: $RECORDING_ID"
             continue
         fi
     fi
 
     echo "Начинаю рендеринг для $RECORDING_ID..."
+    write_status "$RECORDING_ID" "source" 0 "Пересборка исходника" "bbb-dl"
     rm -f "$TMP_VIDEO"
 
     "$BBB_DL" -scv -sw -od "$RECORDING_DIR" -f "$(basename "$TMP_VIDEO")" \
@@ -97,12 +117,14 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
             echo "Кастомный рендер для $RECORDING_ID..."
             if ! "$CUSTOM_RENDER" "$RECORDING_ID"; then
                 echo "Ошибка кастомного рендера для $RECORDING_ID; оставлен оригинал bbb-dl."
+                write_status "$RECORDING_ID" "failed" 0 "Ошибка обработки" "Кастомный рендер не удался"
                 failures=$((failures + 1))
             fi
         fi
         echo "Готово: $RECORDING_ID"
     else
         echo "Ошибка: видео для $RECORDING_ID не создалось или повреждено."
+        write_status "$RECORDING_ID" "failed" 0 "Ошибка обработки" "bbb-dl не создал видео"
         if [ -f "$TMP_VIDEO" ]; then
             mv -f "$TMP_VIDEO" "$BROKEN_DIR/$RECORDING_ID-$(date +%Y%m%d-%H%M%S)-partial.mp4"
         fi

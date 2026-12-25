@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render_pilot as pilot
 import render_polls
+import render_status
 from tldraw_overlay import TldrawOverlay
 
 
@@ -514,6 +515,10 @@ def main():
     parser.add_argument("--panzooms")
     parser.add_argument("--video-only", action="store_true")
     parser.add_argument("--elapsed-offset", type=float, default=0.0)
+    parser.add_argument("--status-file")
+    parser.add_argument("--status-recording", default="")
+    parser.add_argument("--status-base", type=float, default=0.0)
+    parser.add_argument("--status-span", type=float, default=1.0)
     parser.add_argument("--out", required=True)
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--start", type=float, default=0.0)
@@ -629,6 +634,15 @@ def main():
                 tldraw=tldraw,
                 elapsed=elapsed,
             )
+        if args.status_file and (index % 10 == 0 or index == frames - 1):
+            fraction = (index + 1) / max(1, frames)
+            percent = 100.0 * (
+                args.status_base + args.status_span * fraction
+            )
+            render_status.write_status(
+                args.status_file, args.status_recording,
+                "render", percent, "Рендер видео",
+            )
         if index % 50 == 0:
             print(f"rendered {index}/{frames}", flush=True)
 
@@ -655,6 +669,14 @@ def main():
         ])
     cmd.extend(["-movflags", "+faststart", args.out])
     print("encoding", flush=True)
+    if args.status_file:
+        render_status.write_status(
+            args.status_file,
+            args.status_recording,
+            "encoding",
+            100.0 * (args.status_base + args.status_span * 0.98),
+            "Кодирование видео",
+        )
     subprocess.run(cmd, check=True)
     print("done:", args.out, flush=True)
 

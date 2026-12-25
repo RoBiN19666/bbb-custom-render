@@ -27,6 +27,9 @@ layout:
   the sidebar only while voting activity is recent; the card hides after 15
   seconds without new votes, final results are shown for 12 seconds after
   publication, and zero-vote/stopped polls are not shown;
+- the Greenlight admin "Server recordings" page shows a queue summary and a
+  per-recording status/progress bar; the MP4 download button is disabled and
+  reads "Видео в обработке" until the rebuild is complete;
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
   source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
@@ -43,6 +46,11 @@ The renderer uses file-level data only (no BBB API calls): `events.xml`,
 `camera-*.webm`, `deskshare.webm`, `deskshare.xml`, `shapes.svg`,
 `panzooms.xml`, `tldraw.json`, and the bbb-dl `video.mp4` that supplies the
 slide frames and audio.
+
+Live render state is published as small JSON files at
+`/bbb-custom-status/<recording-id>.json` and
+`/bbb-custom-status/queue.json`; the status watcher service updates the active
+`bbb-dl` source-download state and the aggregate queue.
 
 ## Tested versions
 
@@ -93,6 +101,13 @@ Useful options:
 --backfill       start a background backfill of existing recordings
 --help           show help
 ```
+
+If the default Greenlight custom directory `/root/greenlight-v3/custom`
+exists, the installer also installs `video-button.js` there and adds the
+script to the Greenlight layout (a backup of the layout is kept). Use
+`GREENLIGHT_CUSTOM_DIR=/path/to/custom` for a different location. The
+`/bbb-custom-status/` nginx location is installed and nginx is reloaded
+automatically.
 
 The installer backs up replaced files under
 `/root/bbb-custom-render-install-<timestamp>/`.

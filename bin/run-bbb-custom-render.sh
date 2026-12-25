@@ -36,6 +36,7 @@ EVENTS="$RAW_DIR/events.xml"
 WORK_DIR="/var/bigbluebutton/bbb-custom-work/$RECORDING_ID"
 BACKUP_DIR="/var/bigbluebutton/bbb-custom-originals"
 STATE_DIR="/var/bigbluebutton/bbb-custom-state"
+STATUS_DIR="/var/bigbluebutton/bbb-custom-status"
 GALLERY_RENDER="/opt/bbb-custom/render_pilot.py"
 SCREEN_RENDER="/opt/bbb-custom/render_screenshare_pilot.py"
 ACTIVITY_GUARD="/opt/bbb-custom/activity_guard.py"
@@ -45,6 +46,7 @@ DESKSHARE_VIDEO="$RECORDING_DIR/deskshare/deskshare.webm"
 DESKSHARE_XML="$RECORDING_DIR/deskshare.xml"
 STATE_FILE="$STATE_DIR/$RECORDING_ID.done"
 IDLE_MARKER="$STATE_DIR/$RECORDING_ID.skipped-idle"
+STATUS_FILE="$STATUS_DIR/$RECORDING_ID.json"
 
 is_valid_video() {
     local file="$1"
@@ -60,17 +62,36 @@ is_valid_video() {
     return 0
 }
 
+write_status() {
+    local state="$1"
+    local percent="$2"
+    local stage="$3"
+    local message="${4:-}"
+
+    [ "$DRY_RUN" -eq 1 ] && return 0
+    mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
+    local temporary="$STATUS_DIR/.$RECORDING_ID.$$.tmp"
+    printf '{"recording":"%s","state":"%s","percent":%s,"stage":"%s","message":"%s","updated":%s}\n' \
+        "$RECORDING_ID" "$state" "$percent" "$stage" "$message" "$(date +%s)" \
+        > "$temporary" 2>/dev/null || return 0
+    mv -f "$temporary" "$STATUS_FILE" 2>/dev/null || rm -f "$temporary"
+    chmod 644 "$STATUS_FILE" 2>/dev/null || true
+}
+
 if [ "$DRY_RUN" -eq 0 ] && [ "$FORCE" -eq 0 ] && [ -f "$STATE_FILE" ]; then
     echo "custom render already done: $RECORDING_ID"
+    write_status "done" 100 "Готово" "Видео уже готово"
     exit 0
 fi
 if [ "$FORCE" -eq 0 ] && [ -f "$IDLE_MARKER" ]; then
     echo "custom render skipped (idle recording): $RECORDING_ID"
+    write_status "skipped" 0 "Пропущено" "Нет активности"
     exit 0
 fi
 
 if [ ! -f "$RECORDING_DIR/metadata.xml" ]; then
     echo "custom render skipped (missing metadata): $RECORDING_ID"
+    write_status "failed" 0 "Ошибка обработки" "Нет metadata.xml"
     exit 0
 fi
 
@@ -82,6 +103,7 @@ if [ "$DRY_RUN" -eq 0 ] && [ -f "$ACTIVITY_GUARD" ]; then
     if [ "$guard_rc" -eq 3 ]; then
         mkdir -p "$STATE_DIR"
         touch "$IDLE_MARKER"
+        write_status "skipped" 0 "Пропущено" "Нет активности"
         echo "custom render skipped (idle recording): $RECORDING_ID"
         exit 0
     elif [ "$guard_rc" -eq 2 ]; then
@@ -93,11 +115,13 @@ fi
 
 if ! is_valid_video "$VIDEO"; then
     echo "custom render skipped (missing/invalid source video): $RECORDING_ID"
+    write_status "failed" 0 "Ошибка обработки" "Нет исходного видео"
     exit 0
 fi
 
 if [ ! -f "$EVENTS" ]; then
     echo "custom render skipped (raw events missing): $RECORDING_ID"
+    write_status "failed" 0 "Ошибка обработки" "Нет events.xml"
     exit 0
 fi
 
@@ -134,6 +158,7 @@ fi
 
 if [ -z "$MODE" ]; then
     echo "custom render skipped (not screenshare and not a static recording): $RECORDING_ID"
+    write_status "skipped" 0 "Пропущено" "Неподдерживаемый формат"
     if [ "$DRY_RUN" -eq 0 ]; then
         mkdir -p "$STATE_DIR"
         touch "$STATE_FILE"
@@ -146,10 +171,13 @@ if [ "$DRY_RUN" -eq 1 ]; then
     exit 0
 fi
 
+write_status "render" 0 "Рендер видео" "Подготовка"
+
 # If a backup already exists but the state marker disappeared (crash during a
 # previous run), do not render a video that may already be the custom one.
 if [ "$FORCE" -eq 0 ] && [ -f "$BACKUP_DIR/$RECORDING_ID.mp4" ] && [ ! -f "$STATE_FILE" ]; then
     echo "custom render skipped (backup exists without state marker): $RECORDING_ID"
+    write_status "failed" 0 "Ошибка обработки" "Есть резервная копия без отметки"
     exit 1
 fi
 
@@ -164,6 +192,8 @@ render_segment() {
     local start="$2"
     local duration="$3"
     local elapsed_offset="$4"
+    local progress_base="$5"
+    local progress_span="$6"
 
     if [ "$MODE" = "screenshare" ]; then
         python3 "$SCREEN_RENDER" \
@@ -175,6 +205,10 @@ render_segment() {
             --frames-dir "$FRAMES_DIR" \
             --start "$start" --duration "$duration" \
             --video-only --elapsed-offset "$elapsed_offset" \
+            --status-file "$STATUS_FILE" \
+            --status-recording "$RECORDING_ID" \
+            --status-base "$progress_base" \
+            --status-span "$progress_span" \
             --fallback-gallery
     elif [ "$MODE" = "slides" ]; then
         python3 "$SCREEN_RENDER" \
@@ -188,6 +222,10 @@ render_segment() {
             --frames-dir "$FRAMES_DIR" \
             --start "$start" --duration "$duration" \
             --video-only --elapsed-offset "$elapsed_offset" \
+            --status-file "$STATUS_FILE" \
+            --status-recording "$RECORDING_ID" \
+            --status-base "$progress_base" \
+            --status-span "$progress_span" \
             --fallback-gallery
     else
         python3 "$GALLERY_RENDER" \
@@ -196,7 +234,11 @@ render_segment() {
             --out "$out" \
             --frames-dir "$FRAMES_DIR" \
             --start "$start" --duration "$duration" \
-            --video-only --elapsed-offset "$elapsed_offset"
+            --video-only --elapsed-offset "$elapsed_offset" \
+            --status-file "$STATUS_FILE" \
+            --status-recording "$RECORDING_ID" \
+            --status-base "$progress_base" \
+            --status-span "$progress_span"
     fi
 }
 
@@ -225,21 +267,37 @@ if [ "$TRIM" -eq 1 ]; then
     )
     if [ "${#TRIM_WINDOWS[@]}" -eq 0 ]; then
         echo "custom render failed: no trim windows for $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Нет активных окон"
         rm -rf "$WORK_DIR"
         exit 1
     fi
+    total_requested=0
+    for window in "${TRIM_WINDOWS[@]}"; do
+        read -r _window_start window_duration <<< "$window"
+        total_requested=$(awk -v a="$total_requested" -v b="$window_duration" 'BEGIN { printf "%.6f", a + b }')
+    done
     segment_index=0
+    progress_done=0
     for window in "${TRIM_WINDOWS[@]}"; do
         read -r segment_start segment_duration <<< "$window"
         segment_file="$WORK_DIR/segment_$(printf '%04d' "$segment_index").mp4"
+        if awk -v t="$total_requested" 'BEGIN { exit !(t > 0) }'; then
+            progress_base=$(awk -v done="$progress_done" -v total="$total_requested" 'BEGIN { printf "%.6f", done / total }')
+            progress_span=$(awk -v d="$segment_duration" -v total="$total_requested" 'BEGIN { printf "%.6f", d / total }')
+        else
+            progress_base=0
+            progress_span=1
+        fi
         echo "custom render: $MODE segment $segment_start +$segment_duration for $RECORDING_ID"
-        if ! render_segment "$segment_file" "$segment_start" "$segment_duration" "$elapsed_offset"; then
+        if ! render_segment "$segment_file" "$segment_start" "$segment_duration" "$elapsed_offset" "$progress_base" "$progress_span"; then
             echo "custom render failed: $RECORDING_ID"
+            write_status "failed" 0 "Ошибка обработки" "Ошибка рендера сегмента"
             rm -rf "$WORK_DIR"
             exit 1
         fi
         actual_duration=$(probe_segment_duration "$segment_file") || {
             echo "custom render failed: invalid segment duration for $RECORDING_ID"
+            write_status "failed" 0 "Ошибка обработки" "Некорректный сегмент"
             rm -rf "$WORK_DIR"
             exit 1
         }
@@ -247,19 +305,22 @@ if [ "$TRIM" -eq 1 ]; then
         SEGMENT_STARTS+=("$segment_start")
         SEGMENT_DURATIONS+=("$actual_duration")
         elapsed_offset=$(awk -v a="$elapsed_offset" -v b="$actual_duration" 'BEGIN { printf "%.6f", a + b }')
+        progress_done=$(awk -v a="$progress_done" -v b="$segment_duration" 'BEGIN { printf "%.6f", a + b }')
         printf "file '%s'\n" "$segment_file" >> "$SEGMENT_LIST"
         segment_index=$((segment_index + 1))
     done
 else
     echo "custom render: $MODE layout for $RECORDING_ID"
     segment_file="$WORK_DIR/segment_0000.mp4"
-    if ! render_segment "$segment_file" 0 0 0; then
+    if ! render_segment "$segment_file" 0 0 0 0 1; then
         echo "custom render failed: $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Ошибка рендера"
         rm -rf "$WORK_DIR"
         exit 1
     fi
     actual_duration=$(probe_segment_duration "$segment_file") || {
         echo "custom render failed: invalid segment duration for $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Некорректный сегмент"
         rm -rf "$WORK_DIR"
         exit 1
     }
@@ -278,6 +339,7 @@ else
     if ! ffmpeg -y -loglevel warning -f concat -safe 0 -i "$SEGMENT_LIST" \
         -c copy -an -movflags +faststart "$VIDEO_INPUT"; then
         echo "custom render failed concatenating segments: $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Ошибка склейки сегментов"
         rm -rf "$WORK_DIR"
         exit 1
     fi
@@ -305,6 +367,7 @@ else
 fi
 
 echo "custom render: encoding $segment_count segment(s) with one audio timeline for $RECORDING_ID"
+write_status "encoding" 98 "Сборка видео" "Финальная аудиодорожка"
 if ! ffmpeg -y -loglevel warning -fflags +genpts \
     -i "$VIDEO_INPUT" -i "$VIDEO" \
     -filter_complex "$AUDIO_FILTER" \
@@ -313,12 +376,14 @@ if ! ffmpeg -y -loglevel warning -fflags +genpts \
     -shortest \
     -movflags +faststart "$CUSTOM_TMP"; then
     echo "custom render failed final audio/video assembly: $RECORDING_ID"
+    write_status "failed" 0 "Ошибка обработки" "Ошибка финальной сборки"
     rm -rf "$WORK_DIR"
     exit 1
 fi
 
 if ! is_valid_video "$CUSTOM_TMP"; then
     echo "custom render produced invalid video: $RECORDING_ID"
+    write_status "failed" 0 "Ошибка обработки" "Некорректный итоговый файл"
     rm -rf "$WORK_DIR"
     exit 1
 fi
@@ -326,12 +391,16 @@ fi
 if [ ! -f "$BACKUP_DIR/$RECORDING_ID.mp4" ]; then
     cp -a "$VIDEO" "$BACKUP_DIR/$RECORDING_ID.mp4" || {
         echo "custom render could not back up original: $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Ошибка резервной копии"
         rm -rf "$WORK_DIR"
         exit 1
     }
 fi
 
-mv -f "$CUSTOM_TMP" "$VIDEO" || exit 1
+mv -f "$CUSTOM_TMP" "$VIDEO" || {
+    write_status "failed" 0 "Ошибка обработки" "Не удалось заменить видео"
+    exit 1
+}
 chmod 644 "$VIDEO" 2>/dev/null || true
 
 if ! is_valid_video "$VIDEO"; then
@@ -339,11 +408,13 @@ if ! is_valid_video "$VIDEO"; then
     if [ -f "$BACKUP_DIR/$RECORDING_ID.mp4" ]; then
         cp -a "$BACKUP_DIR/$RECORDING_ID.mp4" "$VIDEO" || true
     fi
+    write_status "failed" 0 "Ошибка обработки" "Финальная проверка не прошла"
     rm -rf "$WORK_DIR"
     exit 1
 fi
 
 touch "$STATE_FILE"
+write_status "done" 100 "Готово" "Видео готово"
 # The rendered video is validated and active; old originals are removed so
 # they do not consume space after the rebuild.
 rm -f "$BACKUP_DIR/$RECORDING_ID.mp4"
