@@ -13,8 +13,8 @@ layout:
   webcams get large stage tiles (the whole camera frame is shown with a
   blurred background); if there are more than four, the remaining speakers
   are placed first in the compact grid;
-- up to 16 gallery tiles are shown; beyond that a `+N` counter replaces the
-  smallest tiles. The screen-share/slide participant sidebar shows up to 8
+- up to 16 gallery tiles are shown; beyond that a `+N` counter represents the
+  overflow tiles. The screen-share/slide participant sidebar shows up to 8
   tiles, with a `+N` tile when there are more;
 - the top bar is compact: a one-line running date/time, elapsed video time and
   participant count, with smaller meeting/section headings;
@@ -23,13 +23,21 @@ layout:
   cameras are added by the custom renderer from raw camera files instead;
 - recordings that have no chat events get no chat panel; when chat was used,
   the panel appears at the first message;
+- raw event timestamps are mapped onto the published `bbb-dl` timeline, so
+  pre-record time and long pauses are removed from the video while talking
+  indicators, chats, polls and camera visibility stay aligned; chat edits and
+  deletes are applied, and the published `slides_new.xml` chat is preferred so
+  cleared messages do not reappear;
 - polls are reconstructed from raw start/vote/publish/stop events and shown in
   the sidebar only while voting activity is recent; the card hides after 15
   seconds without new votes, final results are shown for 12 seconds after
   publication, and zero-vote/stopped polls are not shown;
 - the Greenlight admin "Server recordings" page shows a queue summary and a
-  per-recording status/progress bar; the MP4 download button is disabled and
-  reads "Видео в обработке" until the rebuild is complete;
+  per-recording status/progress bar; the MP4 download button is marked
+  `aria-disabled` and reads "Видео в обработке" until the rebuild is complete;
+- stale render states with no running process are marked failed, and status
+  files for recordings that no longer exist are removed, so the queue does not
+  spin forever;
 - Greenlight has an optional dark theme with the system preference as the
   initial default and a switch next to the user menu; the choice is persisted
   in the browser;
@@ -38,6 +46,8 @@ layout:
   the source when it is missing;
 - the admin panel has a "Сервер и рендер" tab with live CPU/RAM/disk/queue
   information, service states and quick access to logs;
+- that tab and its controls are shown only to users with `ManageSiteSettings`
+  (or `super_admin`); the server enforces the same permission check;
 - render resource limits for `bbb-dl` and background rebuilds can be changed
   from that tab, with an automatic mode and recommended values based on the
   installed CPU/RAM;
@@ -69,12 +79,15 @@ Live render state is published as small JSON files at
 ## Tested versions
 
 - Ubuntu 24.04
-- BigBlueButton 4.0.0 (works with the 3.0.x line as well)
-- `bbb-dl` 1.0.13
-- Python 3.12, Pillow, ffmpeg 6.x
+- BigBlueButton 4.0.0 (the 3.0.x line is intended to be compatible; it is not
+  verified by this repository's tests)
+- Python 3.12/3.13, Pillow, ffmpeg 6.x
 - DejaVu Sans fonts
 - Node.js and BBB's `bbb-export-annotations` shape renderers
 - CairoSVG (`python3-cairosvg`) for rasterizing annotation overlays
+
+`bbb-dl` is an external GPL-2.0 project. The installer installs it into its own
+venv if it is not already present.
 
 ## Requirements
 
@@ -106,7 +119,10 @@ sudo BBB_HOSTNAME=meet.example.com BBB_EMAIL=admin@example.com \
 ```
 
 `bootstrap.sh` calls the official BigBlueButton installer first, then
-`install.sh`. The base installer still needs internet/VPN access.
+`install.sh`. The base installer still needs internet/VPN access. The official
+installer is downloaded from a pinned commit and verified by SHA-256 before it
+is executed; override `BBB_INSTALL_COMMIT`, `BBB_INSTALL_URL` and
+`BBB_INSTALL_SHA256` together if a different revision is needed.
 
 On an already installed BigBlueButton host:
 
@@ -137,13 +153,23 @@ Useful options:
 If the default Greenlight custom directory `/root/greenlight-v3/custom`
 exists, the installer also installs `video-button.js`, `bbb-theme.js` and
 `bbb-theme.css`, `bbb-admin-extras.js` there and adds the script/stylesheet tags to the Greenlight
-layout (a backup of the layout is kept). Use
+layout (a backup of the layout is kept). The `?v=` cache-busting values are
+recomputed from file hashes on every install, and the old nginx `sub_filter`
+injection is removed. Use
 `GREENLIGHT_CUSTOM_DIR=/path/to/custom` for a different location. The
-`/bbb-custom-status/`, `/bbb-custom-api/` and `/bbb-custom-admin-api/` nginx locations are installed and
-nginx is reloaded automatically.
+`/bbb-custom-status/`, `/bbb-custom-api/`, `/bbb-custom-admin-api/` and
+root-only `/bbb-custom-internal/` nginx locations are installed and nginx is
+reloaded automatically. Admin and retry session checks use the privileged
+loopback nginx route and have a TLS-verified public fallback; they never trust
+an unauthenticated listener on Greenlight's unprivileged Docker port.
+If `/var/bigbluebutton` is a symlink, the installer resolves it for the status
+location's nginx root, so `disable_symlinks` stays enabled without hiding the
+status JSON files.
 
 The installer backs up replaced files under
-`/root/bbb-custom-render-install-<timestamp>/`.
+`/root/bbb-custom-render-install-<timestamp>/` and records the mapping in
+`MANIFEST.tsv`. `/root/bbb-custom-render-install-latest` points at the most
+recent backup.
 
 ## How it works
 
@@ -177,20 +203,21 @@ The files are written to:
 New recordings are picked up by `bbb-dl.path` and the hourly
 `bbb-dl.timer`. Existing recordings are handled by
 `bbb-custom-backfill.service`, which the installer enables for boot. It
-resumes unfinished recordings (completed ones have a state marker) and holds
-the same lock as `bbb-dl`. To run it manually:
+resumes unfinished recordings (completed ones have a state marker) and
+acquires the `bbb-dl` lock per recording, releasing it between recordings so
+new recordings and retries are not starved for the whole backfill. To run it
+manually:
 
 ```bash
-sudo -u bigbluebutton /usr/local/bin/backfill-bbb-custom-render.sh
+sudo systemctl start --no-block bbb-custom-backfill.service
 ```
 
-This is a long-running job. It holds the `bbb-dl` lock so source files do not
-change while rendering. Progress and state markers are kept in
+This is a long-running job. Progress and state markers are kept in
 `/var/bigbluebutton/bbb-custom-state`, so a reboot resumes the queue rather
-than starting from the first recording again. It is written to:
+than starting from the first recording again. Its output is in journald:
 
-```text
-/home/bigbluebutton/bbb-custom-backfill.log
+```bash
+journalctl -u bbb-custom-backfill.service -f
 ```
 
 The backfill systemd service is intentionally low-priority: it is capped at
@@ -222,8 +249,15 @@ The default guard skips a recording when:
 - it has less than 30 seconds of activity in a recording longer than 10
   minutes.
 
-For custom rendering of an existing video, every active recording is trimmed,
-not only long meetings:
+Static slides and a static shared screen still count as content for the skip
+decisions, so a content-only recording is not discarded. For trimming, only
+content changes (slide/screen transitions) are kept; long static pauses are
+shortened or removed. A recording with no `events.xml` at all is not marked
+idle when it is ten minutes or shorter, but a long event-less recording is
+skipped.
+
+For custom rendering of an existing video, every recording with idle pauses is
+trimmed, not only long meetings:
 
 - active windows separated by up to 5 seconds are merged;
 - a pause longer than 5 seconds without activity is shortened to 5 seconds:
@@ -290,8 +324,10 @@ sudo systemctl daemon-reload
 sudo systemctl restart bbb-idle-watchdog.service
 ```
 
-The watchdog uses the same checksum API access as the renderer and ends a
-meeting through the BBB `end` API. The optional global
+The watchdog reads the BBB security salt and server URL from BBB's
+properties and calls the checksum API through a root-owned loopback nginx
+bridge, with a TLS-verified public fallback. It ends a meeting through the BBB
+`end` API. The optional global
 `defaultMeetingDuration` setting can still be used as an additional hard cap.
 
 ### Old originals
@@ -302,13 +338,31 @@ large videos per recording. The raw recording/events remain subject to
 BigBlueButton's own retention cleanup; once raw data is gone, re-rendering is
 no longer possible.
 
+If a render is interrupted, the original backup is restored at the start of
+the next run. A `.done` marker is ignored when the video is missing or when a
+source rebuild produced a newer video, so stale markers cannot permanently
+suppress a rebuild.
+
 ## Configuration
 
 `/etc/bbb-custom-render.conf`:
 
 ```bash
 BBB_BASE_URL="https://bbb.example/playback/presentation/2.3"
+# Optional resource/time bounds (seconds):
+# FFPROBE_TIMEOUT=30
+# BBB_DL_TIMEOUT=43200
+# RENDER_TIMEOUT=43200
+# ENCODE_TIMEOUT=21600
+# GUARD_TIMEOUT=600
+# Optional private CA bundle for the public admin-auth fallback:
+# BBB_API_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt
 ```
+
+The admin API and retry API authenticate the Greenlight session through the
+root-owned `/bbb-custom-internal/session` nginx route. The public HTTPS
+fallback verifies TLS. Admin settings are written atomically and limits are
+rolled back if applying them fails.
 
 The `bbb-dl` service settings are in
 `/etc/systemd/system/bbb-dl.service` (memory/CPU limits). Increase
@@ -321,10 +375,13 @@ resources.
 journalctl -u bbb-dl.service -f
 journalctl -u bbb-idle-watchdog.service -f
 journalctl -u bbb-custom-backfill.service -f
-tail -f /home/bigbluebutton/bbb-custom-backfill.log
+journalctl -u bbb-custom-retry.service -f
+journalctl -u bbb-custom-admin-api.service -f
 systemctl status bbb-dl.path bbb-dl.timer
 systemctl status bbb-idle-watchdog.service
 systemctl status bbb-custom-backfill.service
+tail -f /var/log/bbb-old-recordings-cleanup.log
+tail -f /var/log/bbb-cleanup.log
 ```
 
 Useful directories:
@@ -358,9 +415,26 @@ Useful directories:
 
 ## Uninstall
 
-Stop/disable the units and restore your previous service/script backup from
-`/root/bbb-custom-render-install-*`. Remove `/opt/bbb-custom` and
-`/usr/local/bin/run-bbb-custom-render.sh` if no longer needed.
+Run from the repository:
+
+```bash
+sudo ./uninstall.sh
+```
+
+This stops/removes the custom systemd units, cron jobs, nginx locations,
+logrotate entry, `/opt/bbb-custom`, the custom scripts, and the Greenlight
+script/stylesheet tags and compose mount entries. Published videos and the
+`/var/bigbluebutton/bbb-custom-*` data directories are left in place.
+
+To return to the files that existed before the install, use the manifest of a
+backup:
+
+```bash
+sudo ./uninstall.sh --restore /root/bbb-custom-render-install-<timestamp>
+```
+
+`--restore` removes the integration and then restores every path listed in
+that backup's `MANIFEST.tsv`.
 
 ## License
 
