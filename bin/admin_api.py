@@ -11,7 +11,9 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import threading
 import time
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -30,6 +32,9 @@ MAX_FAVICON_BYTES = 4 * 1024 * 1024
 MAX_FAVICON_PIXELS = 16_000_000
 FAVICON_FORMATS = {"PNG", "JPEG", "WEBP", "ICO"}
 Image.MAX_IMAGE_PIXELS = MAX_FAVICON_PIXELS * 2
+
+HISTORY_LIMIT = 60
+HISTORY_INTERVAL = 5.0
 
 DEFAULT_SETTINGS = {
     "render": {
@@ -119,6 +124,66 @@ def cpu_sample():
     if total_delta <= 0:
         return 0.0
     return round(100.0 * (1.0 - idle_delta / total_delta), 1)
+
+
+def history_sample():
+    memory = meminfo()
+    total_memory = memory.get("MemTotal", 0)
+    available_memory = memory.get("MemAvailable", 0)
+    return {
+        "timestamp": round(time.time(), 3),
+        "cpu_usage_percent": cpu_sample(),
+        "memory_percent": (
+            round(100.0 * (total_memory - available_memory) / total_memory, 1)
+            if total_memory else 0.0
+        ),
+    }
+
+
+class SystemHistory:
+    """Small in-memory ring of host CPU/RAM samples for the admin sparklines."""
+
+    def __init__(self, limit=HISTORY_LIMIT, interval=HISTORY_INTERVAL, sampler=None):
+        self._samples = deque(maxlen=limit)
+        self._lock = threading.Lock()
+        self._interval = max(0.1, float(interval))
+        self._sampler = sampler or history_sample
+        self._thread = None
+
+    def sample_now(self):
+        sample = self._sampler()
+        with self._lock:
+            self._samples.append(sample)
+        return sample
+
+    def snapshot(self):
+        with self._lock:
+            return list(self._samples)
+
+    def start(self):
+        if self._thread is not None:
+            return
+        try:
+            self.sample_now()
+        except Exception as error:
+            print("system history initial sample failed: %s" % error, flush=True)
+        self._thread = threading.Thread(
+            target=self._run,
+            name="bbb-system-history",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _run(self):
+        while True:
+            time.sleep(self._interval)
+            try:
+                self.sample_now()
+            except Exception as error:
+                print("system history sample failed: %s" % error, flush=True)
+
+
+SYSTEM_HISTORY = SystemHistory()
 
 
 def service_state(unit):
@@ -392,6 +457,7 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "ok": True,
                     "system": system_info(),
+                    "history": SYSTEM_HISTORY.snapshot(),
                     "queue": queue_info(),
                     "settings": load_settings(),
                 },
@@ -563,6 +629,7 @@ def main():
         save_json(SETTINGS_FILE, deep_merge(DEFAULT_SETTINGS, {}))
     if not os.path.isfile(RETENTION_FILE):
         write_retention(load_settings())
+    SYSTEM_HISTORY.start()
     server = ThreadingHTTPServer(("127.0.0.1", 8098), Handler)
     server.serve_forever()
 

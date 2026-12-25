@@ -102,6 +102,78 @@
   font-size: 1.2rem;
   font-weight: 600;
   line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.bbb-stat-box-chart {
+  display: flex;
+  flex-direction: column;
+}
+
+.bbb-stat-chart-label {
+  color: var(--bs-secondary-color, #6c757d);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.bbb-sparkline {
+  position: relative;
+  height: 46px;
+  margin-top: 8px;
+  line-height: 0;
+}
+
+.bbb-sparkline svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.bbb-sparkline .bbb-spark-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.bbb-sparkline .bbb-spark-grid {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: 0.14;
+  vector-effect: non-scaling-stroke;
+}
+
+.bbb-sparkline .bbb-spark-area {
+  stroke: none;
+}
+
+.bbb-sparkline .bbb-spark-dot {
+  fill: currentColor;
+  stroke: var(--bs-tertiary-bg, #f8f9fa);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+}
+
+.bbb-spark-cpu {
+  color: var(--brand-color, #b99a55);
+}
+
+.bbb-spark-mem {
+  color: #4d9eb0;
+}
+
+.bbb-sparkline-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--bs-secondary-color, #6c757d);
+  font-size: 0.7rem;
 }
 
 .bbb-service-badge {

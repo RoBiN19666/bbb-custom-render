@@ -6,12 +6,15 @@
   const NAV_ID = 'bbb-server-admin-tab';
   const PANEL_ID = 'bbb-server-admin-panel';
   const FAVICON_PANEL_ID = 'bbb-favicon-panel';
+  const HISTORY_LIMIT = 60;
   let customTabActive = false;
   let serverTimer = null;
   let logTimer = null;
   let loadingSettings = false;
   let serverSystem = null;
   let siteAdminAllowed = null;
+  let cpuSeries = [];
+  let memorySeries = [];
 
   fetch('/api/v1/sessions.json', {
     credentials: 'same-origin',
@@ -120,10 +123,10 @@
           <button type="button" class="btn btn-sm btn-neutral" id="bbb-stats-refresh">Обновить</button>
         </div>
         <div class="row g-3">
-          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box"><div class="small text-muted">CPU</div><div class="bbb-stat-value" id="bbb-stat-cpu">—</div><div class="small text-muted" id="bbb-stat-cpu-sub"></div></div></div>
-          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box"><div class="small text-muted">ОЗУ</div><div class="bbb-stat-value" id="bbb-stat-mem">—</div><div class="small text-muted" id="bbb-stat-mem-sub"></div></div></div>
-          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box"><div class="small text-muted">Диск</div><div class="bbb-stat-value" id="bbb-stat-disk">—</div><div class="small text-muted" id="bbb-stat-disk-sub"></div></div></div>
-          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box"><div class="small text-muted">Готово</div><div class="bbb-stat-value" id="bbb-stat-queue">—</div><div class="small text-muted" id="bbb-stat-queue-sub"></div></div></div>
+          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box bbb-stat-box-chart h-100"><div class="d-flex justify-content-between align-items-baseline"><div class="small text-muted">CPU</div><span class="bbb-stat-chart-label">5 мин</span></div><div class="bbb-stat-value" id="bbb-stat-cpu">—</div><div class="small text-muted" id="bbb-stat-cpu-sub"></div><div class="bbb-sparkline bbb-spark-cpu" id="bbb-stat-cpu-chart" aria-hidden="true"></div></div></div>
+          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box bbb-stat-box-chart h-100"><div class="d-flex justify-content-between align-items-baseline"><div class="small text-muted">ОЗУ</div><span class="bbb-stat-chart-label">5 мин</span></div><div class="bbb-stat-value" id="bbb-stat-mem">—</div><div class="small text-muted" id="bbb-stat-mem-sub"></div><div class="bbb-sparkline bbb-spark-mem" id="bbb-stat-mem-chart" aria-hidden="true"></div></div></div>
+          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box h-100"><div class="small text-muted">Диск</div><div class="bbb-stat-value" id="bbb-stat-disk">—</div><div class="small text-muted" id="bbb-stat-disk-sub"></div></div></div>
+          <div class="col-sm-6 col-xl-3"><div class="bbb-stat-box h-100"><div class="small text-muted">Готово</div><div class="bbb-stat-value" id="bbb-stat-queue">—</div><div class="small text-muted" id="bbb-stat-queue-sub"></div></div></div>
         </div>
         <div class="mt-3 small text-muted" id="bbb-stat-uptime"></div>
         <div class="mt-2 d-flex flex-wrap gap-2" id="bbb-stat-services"></div>
@@ -323,6 +326,66 @@
     }
   }
 
+  function drawSparkline(elementId, values, kind) {
+    const container = document.getElementById(elementId);
+    if (!container) return;
+    const clean = (values || [])
+      .map(value => Number(value))
+      .filter(Number.isFinite)
+      .slice(-HISTORY_LIMIT);
+    if (!clean.length) {
+      container.innerHTML = '<span class="bbb-sparkline-empty">Сбор данных…</span>';
+      return;
+    }
+
+    const width = 240;
+    const height = 44;
+    const padX = 3;
+    const padY = 5;
+    const usableHeight = height - padY * 2;
+    const xAt = index => padX + (width - padX * 2) *
+      (clean.length === 1 ? 0 : index / (clean.length - 1));
+    const yAt = value => padY + usableHeight *
+      (1 - Math.min(100, Math.max(0, value)) / 100);
+    const points = clean.map((value, index) => ({
+      x: xAt(index),
+      y: yAt(value),
+    }));
+
+    let linePath;
+    if (points.length === 1) {
+      const y = points[0].y.toFixed(2);
+      linePath = `M${padX} ${y} L${width - padX} ${y}`;
+    } else {
+      linePath = points.map((point, index) =>
+        `${index === 0 ? 'M' : 'L'}${point.x.toFixed(2)} ${point.y.toFixed(2)}`
+      ).join(' ');
+    }
+
+    const firstX = points[0].x.toFixed(2);
+    const lastX = points[points.length - 1].x.toFixed(2);
+    const baseline = height - padY;
+    const areaPath = `${linePath} L${lastX} ${baseline} L${firstX} ${baseline} Z`;
+    const lastPoint = points[points.length - 1];
+    const gridY = (padY + usableHeight * 0.5).toFixed(2);
+    const gradientId = `bbb-spark-${kind}-fill`;
+
+    container.innerHTML = `
+      <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+        <defs>
+          <linearGradient id="${gradientId}" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="currentColor" stop-opacity="0.30"></stop>
+            <stop offset="100%" stop-color="currentColor" stop-opacity="0"></stop>
+          </linearGradient>
+        </defs>
+        <path class="bbb-spark-grid" d="M${padX} ${gridY} H${width - padX}"></path>
+        <path class="bbb-spark-area" d="${areaPath}" fill="url(#${gradientId})"></path>
+        <path class="bbb-spark-line" d="${linePath}"></path>
+        <circle class="bbb-spark-dot" cx="${lastPoint.x.toFixed(2)}" cy="${lastPoint.y.toFixed(2)}" r="2.2"></circle>
+      </svg>
+    `;
+  }
+
   async function refreshStats() {
     if (!customTabActive || document.hidden ||
         !document.getElementById(PANEL_ID)) return;
@@ -330,6 +393,7 @@
       const payload = await adminApi('/stats');
       const system = payload.system || {};
       const queue = payload.queue || {};
+      const history = Array.isArray(payload.history) ? payload.history : [];
       text(document.getElementById('bbb-stat-cpu'), `${system.cpu_usage_percent ?? 0}%`);
       text(
         document.getElementById('bbb-stat-cpu-sub'),
@@ -341,6 +405,30 @@
       text(document.getElementById('bbb-stat-disk-sub'), `${system.disk?.percent ?? 0}% · свободно ${system.disk?.free_gb ?? 0} ГБ`);
       text(document.getElementById('bbb-stat-queue'), `${queue.done ?? 0} / ${queue.total ?? 0}`);
       text(document.getElementById('bbb-stat-queue-sub'), `очередь ${queue.queued ?? 0} · в работе ${queue.processing ?? 0} · ошибок ${queue.failed ?? 0}`);
+
+      const historyCpu = history
+        .map(item => Number(item.cpu_usage_percent))
+        .filter(Number.isFinite);
+      const historyMemory = history
+        .map(item => Number(item.memory_percent))
+        .filter(Number.isFinite);
+      const cpuNow = Number(system.cpu_usage_percent);
+      const memoryNow = Number(system.memory_percent);
+      if (historyCpu.length) {
+        cpuSeries = historyCpu.slice(-HISTORY_LIMIT);
+      } else {
+        if (!Number.isFinite(cpuNow)) cpuSeries = [];
+        else cpuSeries = cpuSeries.concat(cpuNow).slice(-HISTORY_LIMIT);
+      }
+      if (historyMemory.length) {
+        memorySeries = historyMemory.slice(-HISTORY_LIMIT);
+      } else {
+        if (!Number.isFinite(memoryNow)) memorySeries = [];
+        else memorySeries = memorySeries.concat(memoryNow).slice(-HISTORY_LIMIT);
+      }
+      drawSparkline('bbb-stat-cpu-chart', cpuSeries, 'cpu');
+      drawSparkline('bbb-stat-mem-chart', memorySeries, 'mem');
+
       text(document.getElementById('bbb-stat-uptime'), `Аптайм: ${formatUptime(system.uptime_seconds || 0)} · ${system.cpu_model || ''}`);
       const services = document.getElementById('bbb-stat-services');
       if (services) {
