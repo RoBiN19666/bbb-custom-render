@@ -360,25 +360,35 @@
 
     if (!status) {
       button.disabled = false;
+      button.removeAttribute('aria-disabled');
+      delete button.dataset.tooltip;
       button.textContent = '⬇ Скачать MP4';
       renderStatus(statusEl, null);
       return;
     }
 
     if (['queued', 'source', 'render', 'encoding'].includes(state)) {
-      button.disabled = true;
+      button.disabled = false;
+      button.setAttribute('aria-disabled', 'true');
+      delete button.dataset.tooltip;
       button.textContent = '⏳ Видео в обработке';
       button.title = status.stage || 'Видео в обработке';
     } else if (state === 'failed') {
       button.disabled = false;
+      button.removeAttribute('aria-disabled');
+      delete button.dataset.tooltip;
       button.textContent = '↻ Перерендерить';
       button.title = status.message || 'Ошибка обработки';
     } else if (state === 'skipped') {
-      button.disabled = true;
+      button.disabled = false;
+      button.setAttribute('aria-disabled', 'true');
+      delete button.dataset.tooltip;
       button.textContent = 'Пропущено';
       button.title = status.message || 'Пропущено';
     } else {
       button.disabled = false;
+      button.removeAttribute('aria-disabled');
+      delete button.dataset.tooltip;
       button.textContent = '⬇ Скачать MP4';
       button.title = '';
     }
@@ -535,6 +545,7 @@
         event.stopPropagation();
 
         if (button.disabled) return;
+        if (button.getAttribute('aria-disabled') === 'true') return;
 
         button.dataset.busy = '1';
         button.disabled = true;

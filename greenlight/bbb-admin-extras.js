@@ -497,9 +497,27 @@
   }
 
   setInterval(ensureAdminExtras, 1000);
+  let adminSchedulePending = false;
+  function scheduleAdminExtras() {
+    if (adminSchedulePending) return;
+    adminSchedulePending = true;
+    const run = () => {
+      adminSchedulePending = false;
+      ensureAdminExtras();
+    };
+    if (window.requestAnimationFrame) requestAnimationFrame(run);
+    else setTimeout(run, 16);
+  }
+  const adminObserver = new MutationObserver(scheduleAdminExtras);
+  if (document.documentElement) {
+    adminObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  }
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', ensureAdminExtras);
+    document.addEventListener('DOMContentLoaded', scheduleAdminExtras);
   } else {
-    ensureAdminExtras();
+    scheduleAdminExtras();
   }
 })();

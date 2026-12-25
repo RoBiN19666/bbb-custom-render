@@ -45,6 +45,11 @@
   white-space: normal !important;
 }
 
+.bbb-mp4-fixed[aria-disabled="true"] {
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
 .bbb-poll-status {
   display: block !important;
   width: 105px !important;
