@@ -23,6 +23,8 @@ from xml.etree import ElementTree as ET
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+import render_polls
+
 
 W, H = 1920, 1080
 RENDER_FPS = 5
@@ -221,6 +223,12 @@ def load_model(events_path, raw_dir):
         t = parse_time(event, t0)
         if t is None:
             continue
+        # Poll results are published as special POLL chat messages. They are
+        # rendered as a dedicated poll card instead of a blank chat message.
+        message_type = (event.findtext("messageType") or "").upper()
+        message_metadata = event.findtext("messageMetadata") or ""
+        if message_type == "POLL" or '"questionType"' in message_metadata:
+            continue
         sender_id = event.findtext("senderId")
         p = user_map.get(sender_id)
         chats.append({
@@ -303,6 +311,7 @@ def load_model(events_path, raw_dir):
         "chats": chats,
         "talking": talking,
         "camera_tracks": camera_tracks,
+        "polls": render_polls.parse_polls(events, t0),
     }
 
 
@@ -521,7 +530,15 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
     active = active_participants(model, t)
     first_chat = model["chats"][0]["time"] if model["chats"] else None
     show_chat = first_chat is not None and t >= first_chat
-    main_w = (W - MARGIN * 2 - SIDEBAR_W - GAP) if show_chat else (W - MARGIN * 2)
+    poll, poll_mode = render_polls.visible_poll(
+        model.get("polls", []), t,
+    )
+    show_poll = poll is not None
+    show_sidebar = show_chat or show_poll
+    main_w = (
+        W - MARGIN * 2 - SIDEBAR_W - GAP
+        if show_sidebar else W - MARGIN * 2
+    )
     sidebar_x = MARGIN + main_w + GAP
     elapsed_text = format_elapsed(t if elapsed is None else elapsed)
     date_text = current_dt.strftime("%d.%m.%Y %H:%M:%S")
@@ -680,11 +697,31 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
         draw.text((MARGIN + main_w / 2, CONTENT_Y + CONTENT_H / 2),
                   "Ожидание участников…", font=waiting_font, fill=MUTED, anchor="mm")
 
-    # Chat sidebar.  A recording that never used chat gets no chat panel at
+    # Chat sidebar. A recording that never used chat gets no chat panel at
     # all. If chat was used anywhere, the panel appears on the first message.
+    # A visible poll temporarily occupies the top of the same sidebar.
+    if show_poll:
+        render_polls.draw_poll_panel(
+            draw,
+            poll,
+            poll_mode,
+            sidebar_x,
+            CONTENT_Y,
+            sidebar_x + SIDEBAR_W,
+            CONTENT_Y + render_polls.POLL_PANEL_HEIGHT,
+            fonts,
+            t,
+        )
+
     if show_chat:
-        sx, sy = sidebar_x, CONTENT_Y
-        sw, sh = SIDEBAR_W, CONTENT_H
+        sx = sidebar_x
+        sy = CONTENT_Y + (
+            render_polls.POLL_PANEL_HEIGHT + 16 if show_poll else 0
+        )
+        sw = SIDEBAR_W
+        sh = CONTENT_H - (
+            render_polls.POLL_PANEL_HEIGHT + 16 if show_poll else 0
+        )
         draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=26, fill=PANEL, outline="#1f2937", width=2)
         draw.text((sx + 24, sy + 18), "Чат", font=fonts["chat_title"], fill=TEXT)
         visible_chats = [c for c in model["chats"] if c["time"] <= t]
@@ -771,6 +808,15 @@ def main():
         "chat_sender": font(23, bold=True),
         "chat_time": font(16),
         "chat_text": font(22),
+        "poll_question": font(22, bold=True),
+        "poll_label": font(17),
+        "poll_option": font(16),
+        "poll_option_small": font(14),
+        "poll_percent": font(16, bold=True),
+        "poll_percent_small": font(14, bold=True),
+        "poll_badge": font(14, bold=True),
+        "poll_status": font(11, bold=True),
+        "poll_small": font(13),
     }
 
     for index in range(frames):

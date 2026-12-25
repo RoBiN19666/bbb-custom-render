@@ -23,6 +23,10 @@ layout:
   cameras are added by the custom renderer from raw camera files instead;
 - recordings that have no chat events get no chat panel; when chat was used,
   the panel appears at the first message;
+- polls are reconstructed from raw start/vote/publish/stop events and shown in
+  the sidebar only while voting activity is recent; the card hides after 15
+  seconds without new votes, final results are shown for 12 seconds after
+  publication, and zero-vote/stopped polls are not shown;
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
   source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
@@ -296,6 +300,9 @@ Useful directories:
   by the screen-share layout.
 - Custom rendering needs raw BBB events and raw camera/desk-share files.
   BigBlueButton normally cleans raw data after its retention period.
+- Poll cards need raw poll events. `polls.json` in the published package only
+  contains final published results; it is not enough to show active voting or
+  inactivity-driven visibility.
 - Long recordings are CPU- and disk-heavy: the renderer builds frames at
   5 fps and encodes a 24 fps MP4. Backfill can take hours or longer.
 - The renderer deliberately avoids touching recordings where no supported

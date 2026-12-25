@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render_pilot as pilot
+import render_polls
 from tldraw_overlay import TldrawOverlay
 
 
@@ -273,6 +274,10 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     active = pilot.active_participants(model, t_abs)
     first_chat = model["chats"][0]["time"] if model["chats"] else None
     show_chat = first_chat is not None and t_abs >= first_chat
+    poll, poll_mode = render_polls.visible_poll(
+        model.get("polls", []), t_abs,
+    )
+    show_poll = poll is not None
     draw.text(
         (W - MARGIN, 32),
         f"{current_dt.strftime('%d.%m.%Y %H:%M:%S')} · {elapsed_text} · Участников: {len(active)}",
@@ -349,7 +354,13 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
 
     # Participant panel
     participants_y = CONTENT_Y
-    participants_h = 500 if show_chat else CONTENT_H
+    if show_poll:
+        if show_chat:
+            participants_h = 380
+        else:
+            participants_h = CONTENT_H - render_polls.POLL_PANEL_HEIGHT - 16
+    else:
+        participants_h = 500 if show_chat else CONTENT_H
     draw.rounded_rectangle(
         [SIDEBAR_X, participants_y, SIDEBAR_X + SIDEBAR_W, participants_y + participants_h],
         radius=26, fill=PANEL, outline="#1f2937", width=2,
@@ -409,10 +420,26 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
             speaking, fonts,
         )
 
+    if show_poll:
+        poll_y = participants_y + participants_h + 16
+        render_polls.draw_poll_panel(
+            draw,
+            poll,
+            poll_mode,
+            SIDEBAR_X,
+            poll_y,
+            SIDEBAR_X + SIDEBAR_W,
+            poll_y + render_polls.POLL_PANEL_HEIGHT,
+            fonts,
+            t_abs,
+        )
+
     # Chat panel: hidden if chat was never used, otherwise it appears with
     # the first message. Before that, the participant panel uses full height.
     if show_chat:
         chat_y = participants_y + participants_h + 16
+        if show_poll:
+            chat_y += render_polls.POLL_PANEL_HEIGHT + 16
         chat_h = CONTENT_Y + CONTENT_H - chat_y
         draw.rounded_rectangle(
             [SIDEBAR_X, chat_y, SIDEBAR_X + SIDEBAR_W, chat_y + chat_h],
@@ -552,6 +579,15 @@ def main():
         "chat_sender": pilot.font(18, bold=True),
         "chat_time": pilot.font(14),
         "chat_text": pilot.font(18),
+        "poll_question": pilot.font(22, bold=True),
+        "poll_label": pilot.font(17),
+        "poll_option": pilot.font(16),
+        "poll_option_small": pilot.font(14),
+        "poll_percent": pilot.font(16, bold=True),
+        "poll_percent_small": pilot.font(14, bold=True),
+        "poll_badge": pilot.font(14, bold=True),
+        "poll_status": pilot.font(11, bold=True),
+        "poll_small": pilot.font(13),
     }
     gallery_fonts = {
         "small": pilot.font(13, bold=True),
@@ -562,6 +598,15 @@ def main():
         "chat_sender": pilot.font(23, bold=True),
         "chat_time": pilot.font(16),
         "chat_text": pilot.font(22),
+        "poll_question": pilot.font(22, bold=True),
+        "poll_label": pilot.font(17),
+        "poll_option": pilot.font(16),
+        "poll_option_small": pilot.font(14),
+        "poll_percent": pilot.font(16, bold=True),
+        "poll_percent_small": pilot.font(14, bold=True),
+        "poll_badge": pilot.font(14, bold=True),
+        "poll_status": pilot.font(11, bold=True),
+        "poll_small": pilot.font(13),
     }
 
     frames = int(math.ceil(args.duration * RENDER_FPS))

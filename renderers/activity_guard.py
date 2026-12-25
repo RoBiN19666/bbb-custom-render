@@ -5,7 +5,8 @@ Activity is based on raw BBB events and published presentation data:
   - participants talking;
   - active webcam/screen-share tracks;
   - presentation slide intervals;
-  - chat messages.
+  - chat messages;
+  - visible poll windows (recent votes and published results).
 
 Participant presence alone is intentionally not activity: a meeting left open
 overnight must not trigger a multi-hour render.
@@ -22,6 +23,8 @@ import json
 import os
 import sys
 import xml.etree.ElementTree as ET
+
+import render_polls
 
 
 PUBLISHED_ROOT = "/var/bigbluebutton/published/presentation"
@@ -148,6 +151,20 @@ def parse_deskshare(published_dir, duration):
     return result
 
 
+def parse_poll_activity(events_path, duration):
+    root = ET.parse(events_path).getroot()
+    events = root.findall("event")
+    timestamps = [
+        int(event.findtext("timestampUTC"))
+        for event in events if event.findtext("timestampUTC")
+    ]
+    if not timestamps:
+        return []
+    t0 = min(timestamps)
+    polls = render_polls.parse_polls(events, t0)
+    return render_polls.activity_intervals(polls, duration)
+
+
 def parse_slides(published_dir, duration):
     path = os.path.join(published_dir, "shapes.svg")
     if not os.path.isfile(path):
@@ -201,6 +218,7 @@ def main():
         intervals = list(chats) + list(talking) + list(shares)
         intervals.extend(parse_deskshare(published_dir, duration))
         intervals.extend(parse_slides(published_dir, duration))
+        intervals.extend(parse_poll_activity(events_path, duration))
         activity = merge(intervals)
         windows = merge(activity, gap=WINDOW_GAP_SECONDS)
         fine_windows = merge(activity, gap=PAUSE_GAP_SECONDS)
