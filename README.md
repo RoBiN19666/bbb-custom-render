@@ -22,12 +22,17 @@ layout:
   the panel appears at the first message;
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo;
+- annotations drawn on uploaded presentations and documents are overlaid on
+  the slides using BBB's `tldraw.json` timeline: pen and highlighter strokes,
+  text, shapes, arrows, lines, sticky notes, and undo/delete events are shown
+  at the time they were drawn;
 - the original bbb-dl file is validated, replaced and removed only after the
   new render passes validation.
 
 The renderer uses file-level data only (no BBB API calls): `events.xml`,
-`camera-*.webm`, `deskshare.webm`, `deskshare.xml`, `shapes.svg`, and the
-bbb-dl `video.mp4` that supplies the slide frames and audio.
+`camera-*.webm`, `deskshare.webm`, `deskshare.xml`, `shapes.svg`,
+`panzooms.xml`, `tldraw.json`, and the bbb-dl `video.mp4` that supplies the
+slide frames and audio.
 
 ## Tested versions
 
@@ -36,6 +41,8 @@ bbb-dl `video.mp4` that supplies the slide frames and audio.
 - `bbb-dl` 1.0.13
 - Python 3.12, Pillow, ffmpeg 6.x
 - DejaVu Sans fonts
+- Node.js and BBB's `bbb-export-annotations` shape renderers
+- CairoSVG (`python3-cairosvg`) for rasterizing annotation overlays
 
 ## Requirements
 
@@ -277,6 +284,10 @@ Useful directories:
   or by `install.sh`.
 - The presentation layout uses the slide frames already produced by
   `bbb-dl`; it does not re-render SVG slides independently.
+- BBB publishes tldraw annotations for slides in `tldraw.json`, but does not
+  currently export tldraw shapes for deskshare images (`presentation.rb`
+  skips them). Drawings made over a screen share are therefore not overlaid
+  by the screen-share layout.
 - Custom rendering needs raw BBB events and raw camera/desk-share files.
   BigBlueButton normally cleans raw data after its retention period.
 - Long recordings are CPU- and disk-heavy: the renderer builds frames at

@@ -10,6 +10,7 @@ import datetime as dt
 import glob
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,7 @@ from PIL import Image, ImageDraw, ImageOps
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import render_pilot as pilot
+from tldraw_overlay import TldrawOverlay
 
 
 W, H = pilot.W, pilot.H
@@ -44,10 +46,16 @@ ACCENT_SOFT = pilot.ACCENT_SOFT
 
 def parse_deskshare_xml(path):
     root = ET.parse(path).getroot()
-    return [
-        (float(event.attrib["start_timestamp"]), float(event.attrib["stop_timestamp"]))
-        for event in root.findall("event")
-    ]
+    events = []
+    for event in root.findall("event"):
+        try:
+            start = float(event.attrib["start_timestamp"])
+            stop = float(event.attrib["stop_timestamp"])
+        except (KeyError, ValueError):
+            continue
+        if stop > start:
+            events.append({"start": start, "stop": stop})
+    return sorted(events, key=lambda event: event["start"])
 
 
 def parse_slide_intervals(path):
@@ -70,9 +78,29 @@ def parse_slide_intervals(path):
             stop = float(element.attrib["out"])
         except (KeyError, ValueError):
             continue
-        if stop > start:
-            intervals.append((start, stop))
-    return sorted(intervals)
+        if stop <= start:
+            continue
+        image_id = element.attrib.get("id", "")
+        match = re.search(r"(\d+)$", image_id)
+        image_id = match.group(1) if match else None
+        if not image_id:
+            continue
+        try:
+            width = float(element.attrib.get("width", 0))
+            height = float(element.attrib.get("height", 0))
+        except ValueError:
+            continue
+        if width <= 0 or height <= 0:
+            continue
+        intervals.append({
+            "start": start,
+            "stop": stop,
+            "image_id": image_id,
+            "width": width,
+            "height": height,
+            "href": href,
+        })
+    return sorted(intervals, key=lambda interval: interval["start"])
 
 
 def parse_presenter_starts(events_path, t0):
@@ -107,8 +135,15 @@ def presenter_at(model, starts, t_abs):
     return participant["name"] if participant else "Участник"
 
 
+def current_event(events, t_abs):
+    for event in events:
+        if event["start"] <= t_abs < event["stop"]:
+            return event
+    return None
+
+
 def screen_active(deskshare_events, t_abs):
-    return any(start <= t_abs < stop for start, stop in deskshare_events)
+    return current_event(deskshare_events, t_abs) is not None
 
 
 def extract_screen_frames(video_path, start, duration, base_dir):
@@ -199,7 +234,8 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
 
 def render_frame(model, desk_events, presenter_starts, screen_frames,
                  t_abs, start, duration, frame_path, fonts,
-                 content_heading="ДЕМОНСТРАЦИЯ ЭКРАНА", content_label=None):
+                 content_heading="ДЕМОНСТРАЦИЯ ЭКРАНА", content_label=None,
+                 tldraw=None):
     image = Image.new("RGB", (W, H), BG)
     draw = ImageDraw.Draw(image)
 
@@ -244,10 +280,31 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         font=fonts["screen_name"], fill=TEXT, anchor="ra",
     )
 
-    if screen_active(desk_events, t_abs):
+    active_content = current_event(desk_events, t_abs)
+    if active_content:
         index = int((t_abs - start) * RENDER_FPS)
         if 0 <= index < len(screen_frames):
             screen = Image.open(screen_frames[index]).convert("RGB")
+            if tldraw and active_content.get("image_id"):
+                try:
+                    overlay = tldraw.overlay_frame(
+                        t_abs,
+                        active_content["image_id"],
+                        active_content["width"],
+                        active_content["height"],
+                        screen.size,
+                    )
+                except Exception as error:
+                    print(
+                        f"tldraw overlay failed at {t_abs:.3f}s: {error}",
+                        flush=True,
+                    )
+                    overlay = None
+                if overlay is not None:
+                    screen = Image.alpha_composite(
+                        screen.convert("RGBA"),
+                        overlay,
+                    ).convert("RGB")
             max_w = MAIN_W - 32
             max_h = CONTENT_H - screen_header_h - 32
             screen = ImageOps.contain(
@@ -398,6 +455,8 @@ def main():
     parser.add_argument("--deskshare-xml")
     parser.add_argument("--slides-svg")
     parser.add_argument("--slides-video")
+    parser.add_argument("--tldraw-json")
+    parser.add_argument("--panzooms")
     parser.add_argument("--out", required=True)
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--start", type=float, default=0.0)
@@ -408,9 +467,20 @@ def main():
 
     raw_dir = os.path.dirname(os.path.abspath(args.events))
     model = pilot.load_model(args.events, raw_dir)
+    tldraw = None
     if args.slides_svg:
         desk_events = parse_slide_intervals(args.slides_svg)
         content_video = args.slides_video or args.video
+        if args.tldraw_json and os.path.isfile(args.tldraw_json):
+            panzooms = args.panzooms or os.path.join(
+                os.path.dirname(os.path.abspath(args.slides_svg)),
+                "panzooms.xml",
+            )
+            cache_dir = os.path.join(
+                os.path.dirname(os.path.abspath(args.frames_dir)),
+                "tldraw-cache",
+            )
+            tldraw = TldrawOverlay(args.tldraw_json, panzooms, cache_dir)
         presenter_starts = []
         content_heading = "ПРЕЗЕНТАЦИЯ"
         content_label = "Презентация"
@@ -477,6 +547,7 @@ def main():
                 frame_path, fonts,
                 content_heading=content_heading,
                 content_label=content_label,
+                tldraw=tldraw,
             )
         if index % 50 == 0:
             print(f"rendered {index}/{frames}", flush=True)

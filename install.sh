@@ -99,7 +99,7 @@ if [ "$SKIP_DEPS" -eq 0 ]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
     apt-get install -y \
-        python3 python3-venv python3-pip python3-pil \
+        python3 python3-venv python3-pip python3-pil python3-cairosvg \
         ffmpeg fonts-dejavu-core util-linux curl redis-tools
 fi
 
@@ -112,6 +112,15 @@ fi
 
 if [ ! -x "$BBB_DL_VENV/bin/playwright" ]; then
     echo "Playwright is missing in the bbb-dl venv." >&2
+    exit 1
+fi
+
+if ! command -v node >/dev/null 2>&1; then
+    echo "Node.js is required for tldraw annotation overlays." >&2
+    exit 1
+fi
+if [ ! -d /usr/local/bigbluebutton/bbb-export-annotations/shapes ]; then
+    echo "BigBlueButton's annotation shape renderers are missing." >&2
     exit 1
 fi
 
@@ -148,6 +157,8 @@ BASE_URL="${BASE_URL%/}"
 install -d -m 755 "$CUSTOM_DIR"
 install -m 755 "$PROJECT_DIR/renderers/render_pilot.py" "$CUSTOM_DIR/render_pilot.py"
 install -m 755 "$PROJECT_DIR/renderers/render_screenshare_pilot.py" "$CUSTOM_DIR/render_screenshare_pilot.py"
+install -m 644 "$PROJECT_DIR/renderers/tldraw_overlay.py" "$CUSTOM_DIR/tldraw_overlay.py"
+install -m 644 "$PROJECT_DIR/renderers/render_annotations.mjs" "$CUSTOM_DIR/render_annotations.mjs"
 install -m 755 "$PROJECT_DIR/renderers/activity_guard.py" "$CUSTOM_DIR/activity_guard.py"
 install -m 755 "$PROJECT_DIR/bin/idle_watchdog.py" "$CUSTOM_DIR/idle_watchdog.py"
 install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh

@@ -180,6 +180,8 @@ render_segment() {
             --video "$VIDEO" \
             --slides-svg "$RECORDING_DIR/shapes.svg" \
             --slides-video "$VIDEO" \
+            --tldraw-json "$RECORDING_DIR/tldraw.json" \
+            --panzooms "$RECORDING_DIR/panzooms.xml" \
             --out "$out" \
             --frames-dir "$FRAMES_DIR" \
             --start "$start" --duration "$duration" \

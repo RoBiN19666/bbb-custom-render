@@ -7,5 +7,5 @@ ExecStart=/usr/local/bin/run-bbb-dl.sh
 User=bigbluebutton
 Group=bigbluebutton
 CPUQuota=100%
-MemoryMax=10G
+MemoryMax=14G
 IOSchedulingClass=idle
