@@ -208,12 +208,12 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
             "$GREENLIGHT_CUSTOM_DIR/application.html.erb.bak-video-status"
         layout_changed=0
         if ! grep -q 'bbb-theme.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#<head>#<head>\n    <script src="/bbb-theme.js?v=20261225-3"></script>#' \
+            sed -i 's#<head>#<head>\n    <script src="/bbb-theme.js?v=20261225-5"></script>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi
         if ! grep -q 'bbb-theme.css' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-13">\n  </head>#' \
+            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-14">\n  </head>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi

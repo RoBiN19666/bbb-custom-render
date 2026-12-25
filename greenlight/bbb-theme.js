@@ -33,11 +33,30 @@
   }
 
   function updateToggle() {
-    const toggle = document.getElementById('bbb-theme-toggle');
-    if (!toggle) return;
     const dark = document.documentElement.dataset.bsTheme === 'dark';
-    toggle.setAttribute('aria-checked', dark ? 'true' : 'false');
-    toggle.title = dark ? 'Светлая тема' : 'Тёмная тема';
+    document.querySelectorAll('.bbb-theme-toggle').forEach(toggle => {
+      toggle.setAttribute('aria-checked', dark ? 'true' : 'false');
+      toggle.title = dark ? 'Светлая тема' : 'Тёмная тема';
+    });
+  }
+
+  function createThemeToggle(id) {
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    if (id) toggle.id = id;
+    toggle.className = 'bbb-theme-toggle';
+    toggle.setAttribute('role', 'switch');
+    toggle.innerHTML =
+      '<span class="bbb-theme-toggle-icon" aria-hidden="true">☀</span>' +
+      '<span class="bbb-theme-toggle-track"><span class="bbb-theme-toggle-thumb"></span></span>' +
+      '<span class="bbb-theme-toggle-icon" aria-hidden="true">🌙</span>';
+    toggle.addEventListener('click', () => {
+      const next = document.documentElement.dataset.bsTheme === 'dark'
+        ? 'light'
+        : 'dark';
+      saveTheme(next);
+    });
+    return toggle;
   }
 
   function ensureToggle() {
@@ -47,22 +66,7 @@
 
     let toggle = document.getElementById('bbb-theme-toggle');
     if (!toggle) {
-      toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.id = 'bbb-theme-toggle';
-      toggle.className = 'bbb-theme-toggle';
-      toggle.setAttribute('role', 'switch');
-      toggle.innerHTML =
-        '<span class="bbb-theme-toggle-icon" aria-hidden="true">☀</span>' +
-        '<span class="bbb-theme-toggle-track"><span class="bbb-theme-toggle-thumb"></span></span>' +
-        '<span class="bbb-theme-toggle-icon" aria-hidden="true">🌙</span>';
-      toggle.addEventListener('click', () => {
-        const next = document.documentElement.dataset.bsTheme === 'dark'
-          ? 'light'
-          : 'dark';
-        saveTheme(next);
-      });
-
+      toggle = createThemeToggle('bbb-theme-toggle');
     }
 
     const area = userDropdown.closest('.justify-content-end')
@@ -75,6 +79,20 @@
       if (toggle.parentElement !== area) {
         area.insertBefore(toggle, userDropdown.parentElement);
       }
+    }
+
+    const mobileNav = document.querySelector('#navbar-menu');
+    if (mobileNav && !mobileNav.querySelector('.bbb-theme-mobile-item')) {
+      const item = document.createElement('div');
+      item.className = 'nav-item bbb-theme-mobile-item d-sm-none';
+      const mobileToggle = createThemeToggle();
+      mobileToggle.classList.add('bbb-theme-toggle-mobile');
+      const label = document.createElement('span');
+      label.className = 'bbb-theme-mobile-label';
+      label.textContent = 'Тёмная тема';
+      mobileToggle.appendChild(label);
+      item.appendChild(mobileToggle);
+      mobileNav.prepend(item);
     }
     updateToggle();
   }

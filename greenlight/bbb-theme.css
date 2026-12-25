@@ -161,6 +161,19 @@
   background: rgb(0 0 0 / 5%);
 }
 
+.bbb-theme-toggle-mobile {
+  width: 100%;
+  justify-content: space-between;
+  padding: 8px 0;
+  color: inherit;
+}
+
+.bbb-theme-mobile-label {
+  order: -1;
+  margin-right: auto;
+  font-size: 0.95rem;
+}
+
 .bbb-theme-toggle:focus-visible {
   outline: 2px solid var(--brand-color, #b99a55);
   outline-offset: 2px;
