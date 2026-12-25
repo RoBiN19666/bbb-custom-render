@@ -16,12 +16,13 @@ layout:
 - up to 16 gallery tiles are shown; beyond that a `+N` counter replaces the
   smallest tiles. The screen-share/slide participant sidebar shows up to 8
   tiles, with a `+N` tile when there are more;
-- the top bar is compact: a one-line date/participant count and smaller
-  meeting/section headings;
+- the top bar is compact: a one-line running date/time, elapsed video time and
+  participant count, with smaller meeting/section headings;
 - recordings that have no chat events get no chat panel; when chat was used,
   the panel appears at the first message;
 - long chat sender names are clipped before the timestamp;
-- audio is normalized to AAC 48 kHz stereo;
+- audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
+  source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
 - annotations drawn on uploaded presentations and documents are overlaid on
   the slides using BBB's `tldraw.json` timeline: pen and highlighter strokes,
   text, shapes, arrows, lines, sticky notes, and undo/delete events are shown

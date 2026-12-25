@@ -163,6 +163,7 @@ render_segment() {
     local out="$1"
     local start="$2"
     local duration="$3"
+    local elapsed_offset="$4"
 
     if [ "$MODE" = "screenshare" ]; then
         python3 "$SCREEN_RENDER" \
@@ -173,6 +174,7 @@ render_segment() {
             --out "$out" \
             --frames-dir "$FRAMES_DIR" \
             --start "$start" --duration "$duration" \
+            --video-only --elapsed-offset "$elapsed_offset" \
             --fallback-gallery
     elif [ "$MODE" = "slides" ]; then
         python3 "$SCREEN_RENDER" \
@@ -185,6 +187,7 @@ render_segment() {
             --out "$out" \
             --frames-dir "$FRAMES_DIR" \
             --start "$start" --duration "$duration" \
+            --video-only --elapsed-offset "$elapsed_offset" \
             --fallback-gallery
     else
         python3 "$GALLERY_RENDER" \
@@ -192,9 +195,29 @@ render_segment() {
             --video "$VIDEO" \
             --out "$out" \
             --frames-dir "$FRAMES_DIR" \
-            --start "$start" --duration "$duration"
+            --start "$start" --duration "$duration" \
+            --video-only --elapsed-offset "$elapsed_offset"
     fi
 }
+
+probe_segment_duration() {
+    local file="$1"
+    local duration
+
+    duration=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
+    case "$duration" in
+        ''|*N/A*|*nan*) return 1 ;;
+    esac
+    awk -v d="$duration" 'BEGIN { exit !(d > 0.01) }' || return 1
+    printf '%s\n' "$duration"
+}
+
+SEGMENT_LIST="$WORK_DIR/segments.txt"
+: > "$SEGMENT_LIST"
+SEGMENT_FILES=()
+SEGMENT_STARTS=()
+SEGMENT_DURATIONS=()
+elapsed_offset=0
 
 if [ "$TRIM" -eq 1 ]; then
     mapfile -t TRIM_WINDOWS < <(
@@ -205,35 +228,93 @@ if [ "$TRIM" -eq 1 ]; then
         rm -rf "$WORK_DIR"
         exit 1
     fi
-    SEGMENT_LIST="$WORK_DIR/segments.txt"
-    : > "$SEGMENT_LIST"
     segment_index=0
     for window in "${TRIM_WINDOWS[@]}"; do
         read -r segment_start segment_duration <<< "$window"
         segment_file="$WORK_DIR/segment_$(printf '%04d' "$segment_index").mp4"
         echo "custom render: $MODE segment $segment_start +$segment_duration for $RECORDING_ID"
-        if ! render_segment "$segment_file" "$segment_start" "$segment_duration"; then
+        if ! render_segment "$segment_file" "$segment_start" "$segment_duration" "$elapsed_offset"; then
             echo "custom render failed: $RECORDING_ID"
             rm -rf "$WORK_DIR"
             exit 1
         fi
+        actual_duration=$(probe_segment_duration "$segment_file") || {
+            echo "custom render failed: invalid segment duration for $RECORDING_ID"
+            rm -rf "$WORK_DIR"
+            exit 1
+        }
+        SEGMENT_FILES+=("$segment_file")
+        SEGMENT_STARTS+=("$segment_start")
+        SEGMENT_DURATIONS+=("$actual_duration")
+        elapsed_offset=$(awk -v a="$elapsed_offset" -v b="$actual_duration" 'BEGIN { printf "%.6f", a + b }')
         printf "file '%s'\n" "$segment_file" >> "$SEGMENT_LIST"
         segment_index=$((segment_index + 1))
     done
-    echo "custom render: concatenating $segment_index segment(s) for $RECORDING_ID"
-    if ! ffmpeg -y -loglevel warning -f concat -safe 0 -i "$SEGMENT_LIST" \
-        -c copy -movflags +faststart "$CUSTOM_TMP"; then
-        echo "custom render failed concatenating segments: $RECORDING_ID"
-        rm -rf "$WORK_DIR"
-        exit 1
-    fi
 else
     echo "custom render: $MODE layout for $RECORDING_ID"
-    if ! render_segment "$CUSTOM_TMP" 0 0; then
+    segment_file="$WORK_DIR/segment_0000.mp4"
+    if ! render_segment "$segment_file" 0 0 0; then
         echo "custom render failed: $RECORDING_ID"
         rm -rf "$WORK_DIR"
         exit 1
     fi
+    actual_duration=$(probe_segment_duration "$segment_file") || {
+        echo "custom render failed: invalid segment duration for $RECORDING_ID"
+        rm -rf "$WORK_DIR"
+        exit 1
+    }
+    SEGMENT_FILES+=("$segment_file")
+    SEGMENT_STARTS+=("0")
+    SEGMENT_DURATIONS+=("$actual_duration")
+    printf "file '%s'\n" "$segment_file" >> "$SEGMENT_LIST"
+fi
+
+segment_count=${#SEGMENT_FILES[@]}
+if [ "$segment_count" -eq 1 ]; then
+    VIDEO_INPUT="${SEGMENT_FILES[0]}"
+else
+    VIDEO_INPUT="$WORK_DIR/video-only.mp4"
+    echo "custom render: concatenating $segment_count video segment(s) for $RECORDING_ID"
+    if ! ffmpeg -y -loglevel warning -f concat -safe 0 -i "$SEGMENT_LIST" \
+        -c copy -an -movflags +faststart "$VIDEO_INPUT"; then
+        echo "custom render failed concatenating segments: $RECORDING_ID"
+        rm -rf "$WORK_DIR"
+        exit 1
+    fi
+fi
+
+AUDIO_FILTER=""
+for ((index = 0; index < segment_count; index++)); do
+    segment_start="${SEGMENT_STARTS[$index]}"
+    segment_duration_actual="${SEGMENT_DURATIONS[$index]}"
+    segment_end=$(awk -v a="$segment_start" -v b="$segment_duration_actual" 'BEGIN { printf "%.6f", a + b }')
+    part="[1:a]atrim=start=${segment_start}:end=${segment_end},asetpts=PTS-STARTPTS[a${index}]"
+    if [ -n "$AUDIO_FILTER" ]; then
+        AUDIO_FILTER+=";"
+    fi
+    AUDIO_FILTER+="$part"
+done
+if [ "$segment_count" -eq 1 ]; then
+    AUDIO_FILTER+=";[a0]loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+else
+    AUDIO_LABELS=""
+    for ((index = 0; index < segment_count; index++)); do
+        AUDIO_LABELS+="[a${index}]"
+    done
+    AUDIO_FILTER+=";${AUDIO_LABELS}concat=n=${segment_count}:v=0:a=1[aconcat];[aconcat]loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+fi
+
+echo "custom render: encoding $segment_count segment(s) with one audio timeline for $RECORDING_ID"
+if ! ffmpeg -y -loglevel warning -fflags +genpts \
+    -i "$VIDEO_INPUT" -i "$VIDEO" \
+    -filter_complex "$AUDIO_FILTER" \
+    -map 0:v:0 -map "[aout]" \
+    -c:v copy -c:a aac -b:a 160k -ar 48000 -ac 2 \
+    -shortest \
+    -movflags +faststart "$CUSTOM_TMP"; then
+    echo "custom render failed final audio/video assembly: $RECORDING_ID"
+    rm -rf "$WORK_DIR"
+    exit 1
 fi
 
 if ! is_valid_video "$CUSTOM_TMP"; then

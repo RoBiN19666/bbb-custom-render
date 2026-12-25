@@ -235,7 +235,7 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
 def render_frame(model, desk_events, presenter_starts, screen_frames,
                  t_abs, start, duration, frame_path, fonts,
                  content_heading="ДЕМОНСТРАЦИЯ ЭКРАНА", content_label=None,
-                 tldraw=None):
+                 tldraw=None, elapsed=None):
     image = Image.new("RGB", (W, H), BG)
     draw = ImageDraw.Draw(image)
 
@@ -248,12 +248,16 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         font=fonts["title"], fill=TEXT,
     )
     start_dt = dt.datetime.fromtimestamp(model["t0"] / 1000.0)
+    current_dt = start_dt + dt.timedelta(seconds=t_abs)
+    elapsed_text = pilot.format_elapsed(
+        (t_abs - start) if elapsed is None else elapsed
+    )
     active = pilot.active_participants(model, t_abs)
     first_chat = model["chats"][0]["time"] if model["chats"] else None
     show_chat = first_chat is not None and t_abs >= first_chat
     draw.text(
         (W - MARGIN, 32),
-        f"{start_dt.strftime('%d.%m.%Y %H:%M')} · Участников: {len(active)}",
+        f"{current_dt.strftime('%d.%m.%Y %H:%M:%S')} · {elapsed_text} · Участников: {len(active)}",
         font=fonts["meta"], fill=MUTED, anchor="ra",
     )
 
@@ -457,6 +461,8 @@ def main():
     parser.add_argument("--slides-video")
     parser.add_argument("--tldraw-json")
     parser.add_argument("--panzooms")
+    parser.add_argument("--video-only", action="store_true")
+    parser.add_argument("--elapsed-offset", type=float, default=0.0)
     parser.add_argument("--out", required=True)
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--start", type=float, default=0.0)
@@ -539,8 +545,12 @@ def main():
         t_abs = args.start + (index + 0.5) / RENDER_FPS
         frame_path = os.path.join(frames_dir, f"frame_{index:06d}.jpg")
         if args.fallback_gallery and not screen_active(desk_events, t_abs):
-            pilot.render_frame(model, t_abs, frame_path, gallery_fonts)
+            elapsed = args.elapsed_offset + (t_abs - args.start)
+            pilot.render_frame(
+                model, t_abs, frame_path, gallery_fonts, elapsed=elapsed,
+            )
         else:
+            elapsed = args.elapsed_offset + (t_abs - args.start)
             render_frame(
                 model, desk_events, presenter_starts, screen_frames,
                 t_abs, args.start, args.duration,
@@ -548,6 +558,7 @@ def main():
                 content_heading=content_heading,
                 content_label=content_label,
                 tldraw=tldraw,
+                elapsed=elapsed,
             )
         if index % 50 == 0:
             print(f"rendered {index}/{frames}", flush=True)
@@ -557,15 +568,23 @@ def main():
     cmd = [
         "ffmpeg", "-y", "-loglevel", "warning",
         "-framerate", str(RENDER_FPS), "-i", pattern,
-        "-ss", str(args.start), "-t", str(args.duration), "-i", args.video,
-        "-map", "0:v:0", "-map", "1:a:0",
+    ]
+    if not args.video_only:
+        cmd.extend([
+            "-ss", str(args.start), "-t", str(args.duration), "-i", args.video,
+            "-map", "0:v:0", "-map", "1:a:0",
+        ])
+    cmd.extend([
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", "-r", "24",
-        "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-        "-shortest", "-movflags", "+faststart",
-        args.out,
-    ]
+    ])
+    if not args.video_only:
+        cmd.extend([
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-shortest",
+        ])
+    cmd.extend(["-movflags", "+faststart", args.out])
     print("encoding", flush=True)
     subprocess.run(cmd, check=True)
     print("done:", args.out, flush=True)

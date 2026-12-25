@@ -123,6 +123,11 @@ def fit_text(draw, text, fnt, max_width):
     return (text + suffix) if text else suffix
 
 
+def format_elapsed(seconds):
+    total = max(0, int(seconds))
+    return f"{total // 3600:02d}:{(total % 3600) // 60:02d}:{total % 60:02d}"
+
+
 def active_at(interval, t):
     return interval["start"] <= t and (interval["end"] is None or t < interval["end"])
 
@@ -490,7 +495,7 @@ def draw_gallery_item(image, draw, item, model, t, x0, y0, x1, y1, spotlight=Fal
         draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking)
 
 
-def render_frame(model, t, frame_path, fonts):
+def render_frame(model, t, frame_path, fonts, elapsed=None):
     image = Image.new("RGB", (W, H), BG)
     draw = ImageDraw.Draw(image)
 
@@ -501,15 +506,17 @@ def render_frame(model, t, frame_path, fonts):
     draw.text((MARGIN, 27), fit_text(draw, model["meeting_name"], fonts["title"], W - 700), font=fonts["title"], fill=TEXT)
 
     start_dt = dt.datetime.fromtimestamp(model["t0"] / 1000.0)
+    current_dt = start_dt + dt.timedelta(seconds=t)
     active = active_participants(model, t)
     first_chat = model["chats"][0]["time"] if model["chats"] else None
     show_chat = first_chat is not None and t >= first_chat
     main_w = (W - MARGIN * 2 - SIDEBAR_W - GAP) if show_chat else (W - MARGIN * 2)
     sidebar_x = MARGIN + main_w + GAP
-    date_text = start_dt.strftime("%d.%m.%Y %H:%M")
+    elapsed_text = format_elapsed(t if elapsed is None else elapsed)
+    date_text = current_dt.strftime("%d.%m.%Y %H:%M:%S")
     draw.text(
         (W - MARGIN, 32),
-        f"{date_text} · Участников: {len(active)}",
+        f"{date_text} · {elapsed_text} · Участников: {len(active)}",
         font=fonts["meta"], fill=MUTED, anchor="ra",
     )
 
@@ -721,6 +728,8 @@ def main():
     parser.add_argument("--frames-dir", required=True)
     parser.add_argument("--start", type=float, default=0.0)
     parser.add_argument("--duration", type=float, default=0.0)
+    parser.add_argument("--video-only", action="store_true")
+    parser.add_argument("--elapsed-offset", type=float, default=0.0)
     parser.add_argument("--keep-frames", action="store_true")
     args = parser.parse_args()
 
@@ -755,7 +764,11 @@ def main():
 
     for index in range(frames):
         t = start + (index + 0.5) / RENDER_FPS
-        render_frame(model, t, os.path.join(frames_dir, f"frame_{index:06d}.jpg"), fonts)
+        elapsed = args.elapsed_offset + (t - start)
+        render_frame(
+            model, t, os.path.join(frames_dir, f"frame_{index:06d}.jpg"),
+            fonts, elapsed=elapsed,
+        )
         if index % 100 == 0:
             print(f"rendered {index}/{frames}", flush=True)
 
@@ -764,15 +777,23 @@ def main():
     cmd = [
         "ffmpeg", "-y", "-loglevel", "warning",
         "-framerate", str(RENDER_FPS), "-i", pattern,
-        "-ss", str(start), "-t", str(duration), "-i", args.video,
-        "-map", "0:v:0", "-map", "1:a:0",
+    ]
+    if not args.video_only:
+        cmd.extend([
+            "-ss", str(start), "-t", str(duration), "-i", args.video,
+            "-map", "0:v:0", "-map", "1:a:0",
+        ])
+    cmd.extend([
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", "-r", "24",
-        "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
-        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
-        "-shortest", "-movflags", "+faststart",
-        args.out,
-    ]
+    ])
+    if not args.video_only:
+        cmd.extend([
+            "-c:a", "aac", "-b:a", "160k", "-ar", "48000", "-ac", "2",
+            "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+            "-shortest",
+        ])
+    cmd.extend(["-movflags", "+faststart", args.out])
     print("encoding", flush=True)
     subprocess.run(cmd, check=True)
     print("done:", args.out, flush=True)
