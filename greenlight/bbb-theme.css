@@ -78,6 +78,16 @@
   height: 18px;
 }
 
+.bbb-log-refresh {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
 .bbb-stat-box {
   padding: 12px;
   border: 1px solid var(--bs-border-color, #e5e7eb);
