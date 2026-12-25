@@ -2,7 +2,12 @@
 Description=Retry failed custom recording renders
 
 [Service]
-Type=oneshot
+Type=simple
 User=bigbluebutton
 Group=bigbluebutton
-ExecStart=/usr/local/bin/run-bbb-custom-retry.sh
+ExecStart=/usr/local/bin/run-bbb-custom-retry-daemon.sh
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

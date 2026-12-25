@@ -57,6 +57,7 @@ LOG_UNITS = {
 LOG_FILES = {
     "cleanup-old": "/var/log/bbb-old-recordings-cleanup.log",
     "cleanup-trash": "/var/log/bbb-cleanup.log",
+    "retry": "/home/bigbluebutton/bbb-custom-retry.log",
     "custom-retry": "/home/bigbluebutton/bbb-custom-retry.log",
 }
 

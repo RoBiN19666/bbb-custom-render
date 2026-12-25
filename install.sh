@@ -170,6 +170,7 @@ install -m 755 "$PROJECT_DIR/bin/run-bbb-dl.sh" /usr/local/bin/run-bbb-dl.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-render.sh" /usr/local/bin/run-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/backfill-bbb-custom-render.sh" /usr/local/bin/backfill-bbb-custom-render.sh
 install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-retry.sh" /usr/local/bin/run-bbb-custom-retry.sh
+install -m 755 "$PROJECT_DIR/bin/run-bbb-custom-retry-daemon.sh" /usr/local/bin/run-bbb-custom-retry-daemon.sh
 install -m 755 "$PROJECT_DIR/bin/cleanup-bbb-old-recordings.sh" /usr/local/bin/cleanup-bbb-old-recordings.sh
 install -m 755 "$PROJECT_DIR/bin/cleanup-bbb-deleted.sh" /usr/local/bin/cleanup-bbb-deleted.sh
 
@@ -184,7 +185,6 @@ install -m 644 "$PROJECT_DIR/systemd/bbb-idle-watchdog.service" /etc/systemd/sys
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-backfill.service" /etc/systemd/system/bbb-custom-backfill.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-status.service" /etc/systemd/system/bbb-custom-status.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry.service" /etc/systemd/system/bbb-custom-retry.service
-install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry.timer" /etc/systemd/system/bbb-custom-retry.timer
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-retry-api.service" /etc/systemd/system/bbb-custom-retry-api.service
 install -m 644 "$PROJECT_DIR/systemd/bbb-custom-admin-api.service" /etc/systemd/system/bbb-custom-admin-api.service
 install -m 644 "$PROJECT_DIR/config/bbb-custom-status.nginx" \
@@ -284,7 +284,9 @@ systemctl enable --now bbb-dl.path bbb-dl.timer
 systemctl enable --now bbb-idle-watchdog.service
 systemctl enable --now bbb-custom-status.service
 systemctl enable --now bbb-custom-retry-api.service
-systemctl enable --now bbb-custom-retry.timer
+systemctl disable --now bbb-custom-retry.timer >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/bbb-custom-retry.timer
+systemctl enable --now bbb-custom-retry.service
 systemctl enable --now bbb-custom-admin-api.service
 systemctl enable bbb-custom-backfill.service
 
