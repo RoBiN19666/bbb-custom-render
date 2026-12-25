@@ -213,7 +213,7 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
             layout_changed=1
         fi
         if ! grep -q 'bbb-theme.css' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-12">\n  </head>#' \
+            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-13">\n  </head>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi
@@ -223,7 +223,7 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
             layout_changed=1
         fi
         if ! grep -q 'bbb-admin-extras.js' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#</head>#    <script src="/bbb-admin-extras.js?v=20261225-4"></script>\n  </head>#' \
+            sed -i 's#</head>#    <script src="/bbb-admin-extras.js?v=20261225-5"></script>\n  </head>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi

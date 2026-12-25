@@ -71,6 +71,11 @@
   border-color: var(--bs-border-color, #e5e7eb);
 }
 
+.bbb-refresh-icon {
+  width: 18px;
+  height: 18px;
+}
+
 .bbb-stat-box {
   padding: 12px;
   border: 1px solid var(--bs-border-color, #e5e7eb);
@@ -127,10 +132,15 @@
 
 /* Theme switch next to the signed-in user menu. */
 .bbb-user-area {
-  display: flex !important;
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
+}
+
+@media (min-width: 576px) {
+  .bbb-user-area {
+    display: flex !important;
+  }
 }
 
 .bbb-theme-toggle {
