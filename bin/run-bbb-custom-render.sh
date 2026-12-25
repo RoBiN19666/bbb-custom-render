@@ -373,7 +373,7 @@ else
 fi
 
 echo "custom render: encoding $segment_count segment(s) with one audio timeline for $RECORDING_ID"
-write_status "encoding" 98 "Сборка видео" "Финальная аудиодорожка"
+write_status "encoding" 99.5 "Сборка видео" "Финальная аудиодорожка"
 if ! ffmpeg -y -loglevel warning -fflags +genpts \
     -i "$VIDEO_INPUT" -i "$VIDEO" \
     -filter_complex "$AUDIO_FILTER" \

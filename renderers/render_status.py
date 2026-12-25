@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import time
 
 
@@ -37,3 +38,56 @@ def write_status(path, recording, state, percent, stage, message="", started=Non
         os.replace(temporary, path)
     except OSError:
         pass
+
+
+def run_ffmpeg_with_progress(
+    command, status_file, recording, base, span, duration,
+    stage="Кодирование видео",
+):
+    """Run an encoding command and publish real progress from ffmpeg."""
+    if not status_file:
+        subprocess.run(command, check=True)
+        return
+
+    progress_command = [
+        command[0], "-progress", "pipe:1", "-nostats",
+    ] + command[1:]
+    process = subprocess.Popen(
+        progress_command,
+        stdout=subprocess.PIPE,
+        stderr=None,
+        text=True,
+        bufsize=1,
+    )
+    last_update = 0.0
+    try:
+        for line in process.stdout:
+            line = line.strip()
+            if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
+                try:
+                    value_us = int(line.split("=", 1)[1])
+                except ValueError:
+                    continue
+                fraction = 0.0
+                if duration and duration > 0:
+                    fraction = min(1.0, max(0.0, value_us / 1_000_000 / duration))
+                percent = 100.0 * (
+                    base + span * (0.75 + 0.24 * fraction)
+                )
+                now = time.time()
+                if now - last_update >= 1.0:
+                    write_status(
+                        status_file, recording, "encoding",
+                        percent, stage,
+                    )
+                    last_update = now
+            elif line == "progress=end":
+                write_status(
+                    status_file, recording, "encoding",
+                    100.0 * (base + span * 0.99), stage,
+                )
+    finally:
+        process.stdout.close()
+        returncode = process.wait()
+    if returncode:
+        raise subprocess.CalledProcessError(returncode, command)

@@ -834,7 +834,7 @@ def main():
         if args.status_file and (index % 10 == 0 or index == frames - 1):
             fraction = (index + 1) / max(1, frames)
             percent = 100.0 * (
-                args.status_base + args.status_span * fraction
+                args.status_base + args.status_span * 0.75 * fraction
             )
             render_status.write_status(
                 args.status_file, args.status_recording,
@@ -866,15 +866,10 @@ def main():
         ])
     cmd.extend(["-movflags", "+faststart", args.out])
     print("encoding", flush=True)
-    if args.status_file:
-        render_status.write_status(
-            args.status_file,
-            args.status_recording,
-            "encoding",
-            100.0 * (args.status_base + args.status_span * 0.98),
-            "Кодирование видео",
-        )
-    subprocess.run(cmd, check=True)
+    render_status.run_ffmpeg_with_progress(
+        cmd, args.status_file, args.status_recording,
+        args.status_base, args.status_span, duration,
+    )
     print("done:", args.out, flush=True)
 
     if not args.keep_frames:
