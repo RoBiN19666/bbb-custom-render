@@ -311,6 +311,10 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
     if grep -q '^<html>$' "$GREENLIGHT_LAYOUT"; then
         sed -i 's#^<html>#<html lang="<%= I18n.locale %>">#' "$GREENLIGHT_LAYOUT"
     fi
+    if grep -q '<title>BigGoldButton ZSFond</title>' "$GREENLIGHT_LAYOUT"; then
+        sed -i 's#<title>BigGoldButton ZSFond</title>#<title><%= page_title %></title>#' \
+            "$GREENLIGHT_LAYOUT"
+    fi
     if [ ! -f "$GREENLIGHT_LAYOUT.bak-video-status" ]; then
         cp -a "$GREENLIGHT_LAYOUT" "$GREENLIGHT_LAYOUT.bak-video-status"
     fi

@@ -34,17 +34,17 @@
 
 .bbb-mp4-fixed {
   display: block;
-  width: 105px;
-  max-width: 105px;
-  min-width: 0 !important;
-  margin-left: 0 !important;
-  margin-top: 0.25rem !important;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
+  margin-left: 0;
+  margin-top: 0.25rem;
   padding: 0.22rem 0.4rem;
   font-size: 0.72rem;
   line-height: 1.1;
   text-align: center;
   vertical-align: top;
-  white-space: normal !important;
+  white-space: normal;
 }
 
 .bbb-mp4-fixed[aria-disabled="true"] {
@@ -53,17 +53,22 @@
 }
 
 .bbb-poll-status {
-  display: block !important;
-  width: 105px !important;
-  min-width: 0 !important;
-  max-width: 105px !important;
-  margin-left: 0 !important;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-left: 0;
   margin-top: 3px;
   vertical-align: top;
 }
 
 #server-recordings #recordings-table .bbb-mp4-cell {
-    min-width: 128px;
+  min-width: 96px;
+}
+
+@media (max-width: 767.98px) {
+  #server-recordings #recordings-table .bbb-mp4-cell {
+    min-width: 0;
+  }
 }
 
 /* Custom admin server/render tab and appearance favicon upload. */
@@ -149,7 +154,7 @@
 
 @media (min-width: 576px) {
   .bbb-user-area {
-    display: flex !important;
+    display: flex;
   }
 }
 
@@ -279,16 +284,26 @@ html[data-bs-theme="dark"] body {
   color: #e7eaf0;
 }
 
+/* The remaining !important declarations below are limited to properties
+ * whose Greenlight/Bootstrap source rule is itself !important (utility
+ * classes such as .bg-white/.text-dark and legacy component rules such as
+ * .setting-select button, .role-badge, #navbar-menu a, .dropdown a and
+ * #room-card border).  Other overrides rely on the html[data-bs-theme]
+ * prefix for specificity. */
+
 html[data-bs-theme="dark"] #navbar {
   border-bottom: 1px solid #2a3039;
   background: #181b21;
 }
 
 html[data-bs-theme="dark"] #navbar-menu {
-  background: #181b21 !important;
+  background: #181b21;
 }
 
-html[data-bs-theme="dark"] #navbar-menu a,
+html[data-bs-theme="dark"] #navbar-menu a {
+  color: #e7eaf0 !important;
+}
+
 html[data-bs-theme="dark"] #nav-user-dropdown,
 html[data-bs-theme="dark"] #nav-user-dropdown .dropdown-toggle {
   color: #e7eaf0 !important;
@@ -343,17 +358,20 @@ html[data-bs-theme="dark"] .background-whitesmoke {
   box-shadow: 0 0 0 100vmax #171a20;
 }
 
-html[data-bs-theme="dark"] #footer,
 html[data-bs-theme="dark"] .border-whitesmoke,
-html[data-bs-theme="dark"] #admin-panel #admin-sidebar,
-html[data-bs-theme="dark"] #profile #profile-sidebar,
 html[data-bs-theme="dark"] #admin-panel .admin-table table,
 html[data-bs-theme="dark"] #admin-panel .admin-table td,
 html[data-bs-theme="dark"] #admin-panel .admin-table tr,
 html[data-bs-theme="dark"] #user-recordings tr,
-html[data-bs-theme="dark"] #room-recordings tr,
-html[data-bs-theme="dark"] #recordings-table tr {
+html[data-bs-theme="dark"] #room-recordings tr {
   border-color: #2d333d !important;
+}
+
+html[data-bs-theme="dark"] #footer,
+html[data-bs-theme="dark"] #admin-panel #admin-sidebar,
+html[data-bs-theme="dark"] #profile #profile-sidebar,
+html[data-bs-theme="dark"] #recordings-table tr {
+  border-color: #2d333d;
 }
 
 html[data-bs-theme="dark"] #footer #footer-container {
@@ -379,17 +397,17 @@ html[data-bs-theme="dark"] #admin-sidebar .nav-link {
 }
 
 html[data-bs-theme="dark"] #admin-sidebar .nav-link:hover {
-  background-color: #1f242c !important;
+  background-color: #1f242c;
   color: #e7eaf0 !important;
 }
 
 html[data-bs-theme="dark"] #admin-sidebar .nav-link.active {
-  background-color: #242a33 !important;
+  background-color: #242a33;
   color: var(--brand-color, #c4a55f) !important;
 }
 
 html[data-bs-theme="dark"] .nav-pills .nav-link.active {
-  background-color: #242a33 !important;
+  background-color: #242a33;
   color: var(--brand-color, #c4a55f) !important;
 }
 
@@ -418,7 +436,7 @@ html[data-bs-theme="dark"] .btn-brand-outline {
 }
 
 html[data-bs-theme="dark"] .btn-brand-outline:hover {
-  background-color: #252b34 !important;
+  background-color: #252b34;
   color: #e5c98f;
 }
 
@@ -429,8 +447,8 @@ html[data-bs-theme="dark"] .btn-brand-outline:active {
 }
 
 html[data-bs-theme="dark"] .btn-brand-outline:disabled {
-  background-color: #1e2229 !important;
-  border-color: #343b47 !important;
+  background-color: #1e2229;
+  border-color: #343b47;
   color: #6f7886 !important;
 }
 
@@ -443,10 +461,15 @@ html[data-bs-theme="dark"] .btn-brand-outline-color {
 }
 
 html[data-bs-theme="dark"] .btn-neutral:hover,
-html[data-bs-theme="dark"] .btn-dropdown:hover,
 html[data-bs-theme="dark"] .btn-brand-outline-color:hover {
   background-color: #252b34;
   border-color: var(--brand-color, #c4a55f);
+  color: #e7eaf0;
+}
+
+html[data-bs-theme="dark"] .btn-dropdown:hover {
+  background-color: #252b34;
+  border-color: var(--brand-color, #c4a55f) !important;
   color: #e7eaf0;
 }
 
@@ -525,7 +548,7 @@ html[data-bs-theme="dark"] #profile-avatar .avatar-icon-circle {
 }
 
 html[data-bs-theme="dark"] .icon-circle {
-  background-color: var(--brand-color-soft) !important;
+  background-color: var(--brand-color-soft);
 }
 
 html[data-bs-theme="dark"] .homepage-card-icon-circle {
@@ -573,7 +596,7 @@ html[data-bs-theme="dark"] #room-card .room-icon {
 }
 
 html[data-bs-theme="dark"] #room-card {
-  background-color: #1f242d !important;
+  background-color: #1f242d;
   border: 1px solid #3a4350 !important;
   box-shadow: 0 6px 18px rgb(0 0 0 / 28%) !important;
 }
@@ -584,8 +607,8 @@ html[data-bs-theme="dark"] #room-card:hover {
 }
 
 html[data-bs-theme="dark"] #room-card .card-footer {
-  background-color: #1f242d !important;
-  border-top-color: #343d49 !important;
+  background-color: #1f242d;
+  border-top-color: #343d49;
 }
 
 html[data-bs-theme="dark"] .form-control,
@@ -610,10 +633,6 @@ html[data-bs-theme="dark"] .toast {
   color: #e7eaf0;
 }
 
-html[data-bs-theme="dark"] .card-footer.bg-white {
-  background-color: #181b21 !important;
-}
-
 html[data-bs-theme="dark"] .pagination .page-link {
   background-color: #1b1f26;
   border-color: #343b47;
@@ -629,24 +648,24 @@ html[data-bs-theme="dark"] .pagination .page-item.active .page-link {
 html[data-bs-theme="dark"] .Toastify__toast,
 html[data-bs-theme="dark"] .Toastify__toast-theme--light,
 html[data-bs-theme="dark"] .Toastify__toast-theme--dark {
-  background: #1d2128 !important;
+  background: #1d2128;
   border: 1px solid #343b47;
-  color: #e7eaf0 !important;
+  color: #e7eaf0;
   box-shadow: 0 6px 20px rgb(0 0 0 / 35%);
 }
 
 html[data-bs-theme="dark"] .Toastify__toast-body {
-  color: #e7eaf0 !important;
+  color: #e7eaf0;
 }
 
 html[data-bs-theme="dark"] .Toastify__close-button,
 html[data-bs-theme="dark"] .Toastify__close-button--light {
-  color: #aab2c0 !important;
+  color: #aab2c0;
   opacity: 0.9;
 }
 
 html[data-bs-theme="dark"] .Toastify__progress-bar {
-  background: var(--brand-color, #b99a55) !important;
+  background: var(--brand-color, #b99a55);
 }
 
 html[data-bs-theme="dark"] .bbb-queue-summary {

@@ -274,8 +274,6 @@
     statusEl.style.marginLeft = '0';
     statusEl.style.verticalAlign = 'middle';
     statusEl.style.minWidth = '0';
-    statusEl.style.width = '105px';
-    statusEl.style.maxWidth = '105px';
     statusEl.setAttribute('aria-live', 'polite');
 
     if (state === 'done') {
@@ -564,14 +562,10 @@
 
       // Копируем классы у кнопки presentation, добавляя свой уникальный класс для поиска
       button.className = 
-        `${CLASS} btn-sm rounded-pill me-1 mt-1 border-0 btn-format-presentation btn btn-primary`;
+        `${CLASS} btn-sm rounded-pill border-0 btn-format-presentation btn btn-primary`;
 
       button.textContent = '⬇ Скачать MP4';
       
-      // Убираем все кастомные стили (style.cssText), чтобы кнопка приняла вид стандартной
-      // Если нужно немного отступа, можно оставить только margin-left
-      button.style.marginLeft = '6px';
-
       const initialId = idsFrom(row.outerHTML)[0] || fromReact(row);
       if (initialId) button.dataset.recordingId = initialId;
 
