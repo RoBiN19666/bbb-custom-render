@@ -7,7 +7,9 @@
   const PANEL_ID = 'bbb-server-admin-panel';
   const FAVICON_PANEL_ID = 'bbb-favicon-panel';
   const HISTORY_LIMIT = 60;
-  let customTabActive = false;
+  const SERVER_HASH = '#bbb-server-admin';
+  let customTabActive = location.hash === SERVER_HASH;
+  let pendingServerRestore = customTabActive;
   let serverTimer = null;
   let logTimer = null;
   let loadingSettings = false;
@@ -85,7 +87,7 @@
     item.className = 'nav-item';
     const link = document.createElement('a');
     link.id = NAV_ID;
-    link.href = '#';
+    link.href = SERVER_HASH;
     link.className = 'bbb-server-nav-link cursor-pointer text-muted nav-link';
     link.innerHTML =
       '<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" ' +
@@ -95,6 +97,9 @@
     link.addEventListener('click', event => {
       event.preventDefault();
       customTabActive = true;
+      if (location.hash !== SERVER_HASH) {
+        history.replaceState(null, '', SERVER_HASH);
+      }
       showServerPanel();
     });
     item.appendChild(link);
@@ -483,6 +488,7 @@
     customTabActive = true;
     const panel = ensureServerPanel();
     if (!panel) return;
+    pendingServerRestore = false;
     const tabContent = document.querySelector('#admin-panel .tab-content');
     if (tabContent) tabContent.style.display = 'none';
     panel.style.display = 'block';
@@ -496,11 +502,15 @@
 
   function hideServerPanel() {
     customTabActive = false;
+    pendingServerRestore = false;
     const panel = document.getElementById(PANEL_ID);
     if (panel) panel.style.display = 'none';
     document.getElementById(NAV_ID)?.classList.remove('active');
     const tabContent = document.querySelector('#admin-panel .tab-content');
     if (tabContent) tabContent.style.display = '';
+    if (location.hash === SERVER_HASH) {
+      history.replaceState(null, '', `${location.pathname}${location.search}`);
+    }
   }
 
   function initAdminNavigation() {
@@ -614,17 +624,34 @@
     initAdminNavigation();
     ensureFaviconPanel();
     if (customTabActive) {
-      ensureServerPanel();
-      const panel = document.getElementById(PANEL_ID);
-      const tabContent = document.querySelector('#admin-panel .tab-content');
-      if (panel) panel.style.display = 'block';
-      if (tabContent) tabContent.style.display = 'none';
-      const nav = document.getElementById(NAV_ID);
-      document.querySelectorAll('#admin-sidebar .nav-link').forEach(link => {
-        link.classList.toggle('active', link.id === NAV_ID);
-      });
+      const panel = ensureServerPanel();
+      if (panel) {
+        const tabContent = document.querySelector('#admin-panel .tab-content');
+        panel.style.display = 'block';
+        if (tabContent) tabContent.style.display = 'none';
+        document.querySelectorAll('#admin-sidebar .nav-link').forEach(link => {
+          link.classList.toggle('active', link.id === NAV_ID);
+        });
+        if (pendingServerRestore) {
+          pendingServerRestore = false;
+          loadSettings();
+          refreshStats();
+          refreshLogs();
+        }
+      }
     }
   }
+
+  window.addEventListener('hashchange', () => {
+    if (location.hash === SERVER_HASH) {
+      if (!customTabActive) {
+        pendingServerRestore = true;
+        showServerPanel();
+      }
+    } else if (customTabActive) {
+      hideServerPanel();
+    }
+  });
 
   setInterval(ensureAdminExtras, 1000);
   let adminSchedulePending = false;

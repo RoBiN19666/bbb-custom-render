@@ -52,7 +52,7 @@ layout:
   the source when it is missing;
 - the admin panel has a "Сервер и рендер" tab with live CPU/RAM/disk/queue
   information, five-minute CPU/RAM sparklines, service states and quick
-  access to logs;
+  access to logs; the tab survives a page refresh via `#bbb-server-admin`;
 - that tab and its controls are shown only to users with `ManageSiteSettings`
   (or `super_admin`); the server enforces the same permission check;
 - render resource limits for `bbb-dl` and background rebuilds can be changed
