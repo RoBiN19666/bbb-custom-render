@@ -2,7 +2,10 @@
 
 import json
 import os
+import signal
 import subprocess
+import sys
+import threading
 import time
 
 
@@ -40,13 +43,34 @@ def write_status(path, recording, state, percent, stage, message="", started=Non
         pass
 
 
+def _cli(argv):
+    if len(argv) < 5:
+        print(
+            "usage: render_status.py PATH RECORDING STATE PERCENT STAGE "
+            "[MESSAGE] [STARTED]",
+            file=sys.stderr,
+        )
+        return 2
+    path, recording, state, percent, stage = argv[:5]
+    message = argv[5] if len(argv) > 5 else ""
+    started = None
+    if len(argv) > 6 and argv[6]:
+        try:
+            started = float(argv[6])
+        except ValueError:
+            started = None
+    write_status(path, recording, state, percent, stage, message, started)
+    return 0
+
+
 def run_ffmpeg_with_progress(
     command, status_file, recording, base, span, duration,
     stage="Кодирование видео",
+    inactivity_timeout=900,
 ):
     """Run an encoding command and publish real progress from ffmpeg."""
     if not status_file:
-        subprocess.run(command, check=True)
+        subprocess.run(command, check=True, timeout=21600)
         return
 
     progress_command = [
@@ -58,10 +82,32 @@ def run_ffmpeg_with_progress(
         stderr=None,
         text=True,
         bufsize=1,
+        start_new_session=True,
     )
     last_update = 0.0
+    last_activity = [time.monotonic()]
+    timed_out = [False]
+    stop_watchdog = threading.Event()
+
+    def watchdog():
+        while not stop_watchdog.wait(30):
+            if time.monotonic() - last_activity[0] < inactivity_timeout:
+                continue
+            timed_out[0] = True
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except OSError:
+                try:
+                    process.kill()
+                except OSError:
+                    pass
+            return
+
+    watcher = threading.Thread(target=watchdog, daemon=True)
+    watcher.start()
     try:
         for line in process.stdout:
+            last_activity[0] = time.monotonic()
             line = line.strip()
             if line.startswith("out_time_us=") or line.startswith("out_time_ms="):
                 try:
@@ -87,7 +133,15 @@ def run_ffmpeg_with_progress(
                     100.0 * (base + span * 0.99), stage,
                 )
     finally:
+        stop_watchdog.set()
+        watcher.join(timeout=1)
         process.stdout.close()
         returncode = process.wait()
+    if timed_out[0]:
+        raise subprocess.TimeoutExpired(command, inactivity_timeout)
     if returncode:
         raise subprocess.CalledProcessError(returncode, command)
+
+
+if __name__ == "__main__":
+    raise SystemExit(_cli(sys.argv[1:]))

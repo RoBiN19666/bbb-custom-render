@@ -105,16 +105,16 @@ def parse_slide_intervals(path):
     return sorted(intervals, key=lambda interval: interval["start"])
 
 
-def parse_presenter_starts(events_path, t0):
+def parse_presenter_starts(events_path, timeline):
     root = ET.parse(events_path).getroot()
     starts = []
     for event in root.findall("event"):
         if event.attrib.get("eventname") != "StartWebRTCDesktopShareEvent":
             continue
-        value = event.findtext("timestampUTC")
         user_id = event.findtext("userId")
-        if value and user_id:
-            starts.append(((int(value) - t0) / 1000.0, user_id))
+        time_value = timeline.map_event_time(event)
+        if time_value is not None and user_id:
+            starts.append((time_value, user_id))
     starts.sort()
     return starts
 
@@ -156,32 +156,8 @@ def extract_screen_frames(video_path, start, duration, base_dir):
         "-i", video_path,
         "-an", "-vf", f"fps={RENDER_FPS}", "-q:v", "2",
         os.path.join(base_dir, "screen_%06d.jpg"),
-    ], check=True)
+    ], check=True, timeout=14400)
     return sorted(glob.glob(os.path.join(base_dir, "screen_*.jpg")))
-
-
-def extract_camera_frames_excerpt(tracks, base_dir, start, end):
-    for index, track in enumerate(tracks):
-        overlap_start = max(track["start"], start)
-        overlap_end = min(track["end"], end)
-        if overlap_end <= overlap_start:
-            track["start"] = track["end"] = 0
-            track["frames"] = []
-            continue
-        out_dir = os.path.join(base_dir, f"cam_{index:02d}")
-        os.makedirs(out_dir, exist_ok=True)
-        subprocess.run([
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-ss", str(overlap_start - track["start"]),
-            "-t", str(overlap_end - overlap_start),
-            "-i", track["path"],
-            "-an", "-vf", f"fps={RENDER_FPS}", "-q:v", "2",
-            os.path.join(out_dir, "frame_%06d.jpg"),
-        ], check=True)
-        track["start"] = overlap_start
-        track["end"] = overlap_end
-        track["frames"] = sorted(glob.glob(os.path.join(out_dir, "frame_*.jpg")))
-        print(f"camera {index}: {track['file']} -> {len(track['frames'])} frames", flush=True)
 
 
 def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
@@ -446,7 +422,11 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
             [SIDEBAR_X, chat_y, SIDEBAR_X + SIDEBAR_W, chat_y + chat_h],
             radius=26, fill=PANEL, outline="#1f2937", width=2,
         )
-        visible_chats = [chat for chat in model["chats"] if chat["time"] <= t_abs]
+        visible_chats = [
+            chat for chat in model["chats"]
+            if chat["time"] <= t_abs
+            and (chat.get("out") is None or t_abs < chat["out"])
+        ]
         draw.text((SIDEBAR_X + 22, chat_y + 18), "Чат", font=fonts["section"], fill=TEXT)
         draw.text(
             (SIDEBAR_X + SIDEBAR_W - 22, chat_y + 28),
@@ -524,11 +504,13 @@ def main():
     parser.add_argument("--start", type=float, default=0.0)
     parser.add_argument("--duration", type=float, default=0.0)
     parser.add_argument("--fallback-gallery", action="store_true")
+    parser.add_argument("--chat-xml")
+    parser.add_argument("--camera-cache-dir")
     parser.add_argument("--keep-frames", action="store_true")
     args = parser.parse_args()
 
     raw_dir = os.path.dirname(os.path.abspath(args.events))
-    model = pilot.load_model(args.events, raw_dir)
+    model = pilot.load_model(args.events, raw_dir, chat_xml=args.chat_xml)
     tldraw = None
     if args.slides_svg:
         desk_events = parse_slide_intervals(args.slides_svg)
@@ -551,7 +533,7 @@ def main():
             parser.error("provide either --slides-svg or --deskshare-video with --deskshare-xml")
         desk_events = parse_deskshare_xml(args.deskshare_xml)
         content_video = args.deskshare_video
-        presenter_starts = parse_presenter_starts(args.events, model["t0"])
+        presenter_starts = parse_presenter_starts(args.events, model["timeline"])
         content_heading = "ДЕМОНСТРАЦИЯ ЭКРАНА"
         content_label = None
     if args.duration <= 0:
@@ -562,11 +544,11 @@ def main():
         shutil.rmtree(frames_dir)
     os.makedirs(frames_dir, exist_ok=True)
 
-    segment_end = args.start + args.duration
-    extract_camera_frames_excerpt(
-        model["camera_tracks"], os.path.join(frames_dir, "camera"),
-        args.start, segment_end,
-    )
+    if model["camera_tracks"]:
+        camera_cache = args.camera_cache_dir or os.path.join(
+            os.path.dirname(os.path.abspath(frames_dir)), "camera-cache",
+        )
+        pilot.ensure_camera_frames(model["camera_tracks"], camera_cache)
     screen_frames = extract_screen_frames(
         content_video, args.start, args.duration,
         os.path.join(frames_dir, "screen"),

@@ -24,7 +24,9 @@ from xml.etree import ElementTree as ET
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 import render_polls
+import render_chat
 import render_status
+from render_timeline import RecordingTimeline
 
 
 W, H = 1920, 1080
@@ -64,7 +66,7 @@ def probe_duration(path):
     out = subprocess.check_output([
         "ffprobe", "-v", "error", "-show_entries", "format=duration",
         "-of", "default=nw=1:nk=1", path,
-    ], text=True)
+    ], text=True, timeout=120)
     return float(out.strip())
 
 
@@ -143,119 +145,182 @@ def talk_state(events, t):
     return bool(events[idx][1]) if idx >= 0 else False
 
 
-def load_model(events_path, raw_dir):
-    root = ET.parse(events_path).getroot()
-    events = root.findall("event")
-    meeting = root.find("meeting")
-    meeting_name = meeting.attrib.get("name", "Запись") if meeting is not None else "Запись"
-    meeting_id = root.attrib.get("meeting_id", "")
+def _merge_intervals(intervals):
+    result = []
+    for start, end in sorted(intervals):
+        if end <= start:
+            continue
+        if result and start <= result[-1][1] + 1e-6:
+            result[-1] = (result[-1][0], max(result[-1][1], end))
+        else:
+            result.append((start, end))
+    return result
 
-    timestamps = []
-    for event in events:
-        value = event.findtext("timestampUTC")
-        if value:
-            timestamps.append(int(value))
-    t0 = min(timestamps) if timestamps else 0
 
-    join_events = []
-    leave_events = []
-    chat_events = []
-    talking_events = []
-
-    for event in events:
-        name = event.attrib.get("eventname")
-        if name == "ParticipantJoinEvent":
-            join_events.append(event)
-        elif name == "ParticipantLeftEvent":
-            leave_events.append(event)
-        elif name == "PublicChatEvent":
-            chat_events.append(event)
-        elif name == "ParticipantTalkingEvent":
-            talking_events.append(event)
-
+def _build_participants(events, timeline):
     participants = {}
-    user_map = {}
     joins = []
+    user_map = {}
+    open_intervals = {}
 
-    for event in sorted(join_events, key=lambda e: parse_time(e, t0)):
-        t = parse_time(event, t0)
-        if t is None:
-            continue
-        user_id = event.findtext("userId")
-        external_id = event.findtext("externalUserId") or user_id
-        key = external_id or user_id
-        if key not in participants:
-            participants[key] = {
-                "key": key,
-                "name": event.findtext("name") or "Участник",
-                "role": event.findtext("role") or "VIEWER",
-                "first": t,
-                "color": color_for(key),
-                "initials": "",
-                "intervals": [],
-                "user_ids": set(),
-            }
-            joins.append(key)
-        p = participants[key]
-        p["name"] = event.findtext("name") or p["name"]
-        p["role"] = event.findtext("role") or p["role"]
-        p["initials"] = initials(p["name"])
-        if user_id:
-            p["user_ids"].add(user_id)
-            user_map[user_id] = p
-        p["intervals"].append({"start": t, "end": None, "user_id": user_id})
+    for event in events:
+        event_name = event.attrib.get("eventname")
+        if event_name == "ParticipantJoinEvent":
+            time_ms = timeline.event_time_ms(event)
+            if time_ms is None:
+                continue
+            user_id = event.findtext("userId") or ""
+            external_id = event.findtext("externalUserId") or user_id
+            key = external_id or user_id
+            if not key:
+                continue
+            participant = participants.get(key)
+            if participant is None:
+                participant = {
+                    "key": key,
+                    "name": event.findtext("name") or "Участник",
+                    "role": event.findtext("role") or "VIEWER",
+                    "first": 0.0,
+                    "color": color_for(key),
+                    "initials": "",
+                    "intervals": [],
+                    "user_ids": set(),
+                    "raw_intervals": [],
+                }
+                participants[key] = participant
+                joins.append(key)
+            participant["name"] = event.findtext("name") or participant["name"]
+            participant["role"] = event.findtext("role") or participant["role"]
+            participant["initials"] = initials(participant["name"])
+            if user_id:
+                participant["user_ids"].add(user_id)
+                user_map[user_id] = participant
+                previous = open_intervals.get(user_id)
+                if previous and previous["end_ms"] is None:
+                    previous["end_ms"] = time_ms
+                interval = {"start_ms": time_ms, "end_ms": None}
+                open_intervals[user_id] = interval
+            else:
+                interval = {"start_ms": time_ms, "end_ms": None}
+            participant["raw_intervals"].append(interval)
+        elif event_name == "ParticipantLeftEvent":
+            time_ms = timeline.event_time_ms(event)
+            user_id = event.findtext("userId")
+            if time_ms is None or not user_id:
+                # Voice-layer leave events have <participant>; user-level
+                # ones have <userId>. Use only the user-level event for
+                # presence.
+                continue
+            interval = open_intervals.get(user_id)
+            if interval and interval["end_ms"] is None:
+                interval["end_ms"] = time_ms
+                open_intervals.pop(user_id, None)
 
-    for event in sorted(leave_events, key=lambda e: parse_time(e, t0)):
-        t = parse_time(event, t0)
-        user_id = event.findtext("userId")
-        if t is None or not user_id:
-            # Voice-layer leave events have <participant>; user-level ones
-            # have <userId>. Use only the user-level event for presence.
-            continue
-        p = user_map.get(user_id)
-        if not p:
-            continue
-        for interval in p["intervals"]:
-            if interval["user_id"] == user_id and interval["end"] is None:
-                interval["end"] = t
-
-    chats = []
-    for event in chat_events:
-        t = parse_time(event, t0)
-        if t is None:
-            continue
-        # Poll results are published as special POLL chat messages. They are
-        # rendered as a dedicated poll card instead of a blank chat message.
-        message_type = (event.findtext("messageType") or "").upper()
-        message_metadata = event.findtext("messageMetadata") or ""
-        if message_type == "POLL" or '"questionType"' in message_metadata:
-            continue
-        sender_id = event.findtext("senderId")
-        p = user_map.get(sender_id)
-        chats.append({
-            "time": t,
-            "sender": p["name"] if p else "Участник",
-            "sender_color": p["color"] if p else MUTED,
-            "message": clean_html(event.findtext("message")),
-        })
-    chats.sort(key=lambda c: c["time"])
-
-    talking = defaultdict(list)
-    for event in talking_events:
-        t = parse_time(event, t0)
-        user_id = event.findtext("participant")
-        value = (event.findtext("talking") or "").lower() == "true"
-        if t is not None and user_id:
-            talking[user_id].append((t, value))
-    for values in talking.values():
-        values.sort(key=lambda v: v[0])
-
+    result = {}
+    result_joins = []
+    result_user_map = {}
     for key in joins:
-        participants[key]["intervals"].sort(key=lambda i: i["start"])
+        participant = participants[key]
+        published_intervals = []
+        for interval in participant["raw_intervals"]:
+            end_ms = interval["end_ms"]
+            if end_ms is None:
+                end_ms = timeline.stop_ms
+            published_intervals.extend(
+                timeline.clip_interval(interval["start_ms"], end_ms)
+            )
+        published_intervals = _merge_intervals(published_intervals)
+        if not published_intervals:
+            # Joined and left before recording started, or only during a
+            # pause: this participant must not appear in the recording.
+            continue
+        participant["intervals"] = [
+            {"start": start, "end": end}
+            for start, end in published_intervals
+        ]
+        participant["first"] = published_intervals[0][0]
+        participant.pop("raw_intervals", None)
+        result[key] = participant
+        result_joins.append(key)
+        for user_id in participant["user_ids"]:
+            result_user_map[user_id] = participant
+    return result, result_joins, result_user_map
 
-    # Camera streams are recorded as one file per publishing period.  The
-    # StartWebRTCShareEvent/StopWebRTCShareEvent entries give their exact
-    # timeline.  A participant can have more than one active camera at once.
+
+def _value_at(events, time_ms):
+    value = None
+    for event_time, event_value in events:
+        if event_time > time_ms:
+            break
+        value = event_value
+    return value
+
+
+def _build_roles_and_webcam_setting(events, timeline):
+    roles = defaultdict(list)
+    settings = []
+    for event in events:
+        time_ms = timeline.event_time_ms(event)
+        if time_ms is None:
+            continue
+        event_name = event.attrib.get("eventname")
+        if event_name == "ParticipantJoinEvent":
+            user_id = event.findtext("userId")
+            role = event.findtext("role")
+            if user_id and role:
+                roles[user_id].append((time_ms, role))
+        elif event_name == "ParticipantStatusChangeEvent":
+            if (event.findtext("status") or "").strip() == "role":
+                user_id = event.findtext("userId")
+                role = (event.findtext("value") or "").strip().upper()
+                if user_id and role in ("MODERATOR", "VIEWER"):
+                    roles[user_id].append((time_ms, role))
+        elif event_name == "MeetingConfigurationEvent":
+            value = event.findtext("webcamsOnlyForModerator")
+            if value and value.strip():
+                settings.append((time_ms, value.strip().lower() == "true"))
+        elif event_name == "WebcamsOnlyForModeratorEvent":
+            value = (
+                event.findtext("webcamsOnlyForModerator")
+                or event.findtext("webacmsOnlyForModerator")
+            )
+            if value and value.strip():
+                settings.append((time_ms, value.strip().lower() == "true"))
+    for values in roles.values():
+        values.sort(key=lambda item: item[0])
+    settings.sort(key=lambda item: item[0])
+    return roles, settings
+
+
+def _camera_visible_intervals(start_ms, end_ms, user_id, roles, settings, timeline):
+    role_events = roles.get(user_id, [])
+    role_changes = [
+        event for event in role_events if start_ms < event[0] < end_ms
+    ]
+    setting_changes = [
+        event for event in settings if start_ms < event[0] < end_ms
+    ]
+    points = {start_ms, end_ms}
+    points.update(event[0] for event in role_changes)
+    points.update(event[0] for event in setting_changes)
+    points = sorted(points)
+
+    raw_visible = []
+    for start, stop in zip(points, points[1:]):
+        if stop <= start:
+            continue
+        role = _value_at(role_events, start)
+        webcams_only = _value_at(settings, start)
+        if not webcams_only or role == "MODERATOR":
+            raw_visible.append((start, stop))
+    published = []
+    for start, stop in _merge_intervals(raw_visible):
+        published.extend(timeline.clip_interval(start, stop))
+    return _merge_intervals(published)
+
+
+def _build_camera_tracks(events, timeline, raw_dir, meeting_id, user_map):
+    roles, settings = _build_roles_and_webcam_setting(events, timeline)
     camera_starts = {}
     camera_stops = {}
     for event in events:
@@ -264,45 +329,135 @@ def load_model(events_path, raw_dir):
             continue
         filename = event.findtext("filename")
         user_id = event.findtext("userId")
-        t = parse_time(event, t0)
-        if not filename or t is None:
+        time_ms = timeline.event_time_ms(event)
+        if not filename or time_ms is None:
             continue
         base = os.path.basename(filename)
         if event_name == "StartWebRTCShareEvent":
-            if base not in camera_starts or t < camera_starts[base][0]:
-                camera_starts[base] = (t, user_id)
+            if base not in camera_starts or time_ms < camera_starts[base][0]:
+                camera_starts[base] = (time_ms, user_id)
         else:
-            camera_stops[base] = max(t, camera_stops.get(base, t))
+            camera_stops[base] = max(time_ms, camera_stops.get(base, time_ms))
 
     camera_tracks = []
     camera_dir = os.path.join(raw_dir, "video", meeting_id)
-    if meeting_id and os.path.isdir(camera_dir):
-        for path in sorted(glob.glob(os.path.join(camera_dir, "camera-*.webm"))):
-            base = os.path.basename(path)
-            start_info = camera_starts.get(base)
-            if start_info:
-                start, user_id = start_info
-            else:
-                match = re.search(r"-(\d{10,})\.webm$", base)
-                if not match:
-                    continue
-                start = (int(match.group(1)) - t0) / 1000.0
-                parts = base.split("-")
-                user_id = parts[1] if len(parts) > 1 else ""
-            end = camera_stops.get(base)
-            if end is None:
-                end = start + probe_duration(path)
-            participant = user_map.get(user_id)
-            if not participant or end <= start:
+    if not meeting_id or not os.path.isdir(camera_dir):
+        return camera_tracks
+    for path in sorted(glob.glob(os.path.join(camera_dir, "camera-*.webm"))):
+        base = os.path.basename(path)
+        start_info = camera_starts.get(base)
+        match = re.search(r"-(\d{10,})\.webm$", base)
+        file_start_epoch = int(match.group(1)) if match else None
+        file_start_ms = timeline.to_clock_ms(file_start_epoch)
+        if start_info:
+            start_ms, user_id = start_info
+        else:
+            if file_start_ms is None:
                 continue
-            camera_tracks.append({
-                "path": path,
-                "file": base,
-                "start": start,
-                "end": end,
-                "participant": participant,
-                "frames": [],
-            })
+            start_ms = file_start_ms
+            parts = base.split("-")
+            user_id = parts[1] if len(parts) > 1 else ""
+        end_ms = camera_stops.get(base)
+        if end_ms is None:
+            end_ms = start_ms + int(probe_duration(path) * 1000)
+        participant = user_map.get(user_id)
+        if not participant or end_ms <= start_ms:
+            continue
+        visible = _camera_visible_intervals(
+            start_ms, end_ms, user_id, roles, settings, timeline,
+        )
+        if not visible:
+            continue
+        camera_tracks.append({
+            "path": path,
+            "file": base,
+            "participant": participant,
+            "raw_start_ms": start_ms,
+            "raw_end_ms": end_ms,
+            "raw_file_start_ms": file_start_ms or start_ms,
+            "visible": visible,
+            "frames": [],
+        })
+    return camera_tracks
+
+
+def _build_talking(events, timeline):
+    raw_by_user = defaultdict(list)
+    for event in events:
+        if event.attrib.get("eventname") != "ParticipantTalkingEvent":
+            continue
+        user_id = event.findtext("participant")
+        time_ms = timeline.event_time_ms(event)
+        if not user_id or time_ms is None:
+            continue
+        value = (event.findtext("talking") or "").lower() == "true"
+        raw_by_user[user_id].append((time_ms, value))
+    if timeline.start_ms is None:
+        return defaultdict(list)
+
+    result = defaultdict(list)
+    for user_id, values in raw_by_user.items():
+        values.sort(key=lambda item: item[0])
+        state = False
+        for time_ms, value in values:
+            if time_ms >= timeline.start_ms:
+                break
+            state = value
+        if state:
+            # A talker that started before the recording mark is still
+            # talking when the recording begins.
+            result[user_id].append((0.0, True))
+        for time_ms, value in values:
+            if time_ms < timeline.start_ms or time_ms > timeline.stop_ms:
+                continue
+            mapped = timeline.map_ms(time_ms, span_only=True)
+            if mapped is not None:
+                result[user_id].append((mapped, value))
+        result[user_id].sort(key=lambda item: item[0])
+    return result
+
+
+def load_model(events_path, raw_dir, chat_xml=None):
+    root = ET.parse(events_path).getroot()
+    events = root.findall("event")
+    meeting = root.find("meeting")
+    meeting_name = meeting.attrib.get("name", "Запись") if meeting is not None else "Запись"
+    meeting_id = root.attrib.get("meeting_id", "")
+    timeline = RecordingTimeline(events)
+
+    participants, joins, user_map = _build_participants(events, timeline)
+    chats = render_chat.load_chats(events, timeline, chat_xml=chat_xml)
+    participants_by_name = {}
+    for participant in participants.values():
+        participants_by_name.setdefault(participant["name"], participant)
+    for chat in chats:
+        sender_id = chat.get("sender_id")
+        participant = user_map.get(sender_id) if sender_id else None
+        if participant is None:
+            participant = participants_by_name.get(chat.get("sender"))
+        if participant is not None:
+            chat["sender"] = participant["name"]
+            chat["sender_color"] = participant["color"]
+        else:
+            chat["sender_color"] = color_for(chat.get("sender") or "")
+
+    talking = _build_talking(events, timeline)
+    camera_tracks = _build_camera_tracks(
+        events, timeline, raw_dir, meeting_id, user_map,
+    )
+    polls = render_polls.parse_polls(events, 0, timeline=timeline)
+
+    timestamps = []
+    for event in events:
+        value = event.findtext("timestampUTC")
+        if value:
+            try:
+                timestamps.append(int(value))
+            except ValueError:
+                pass
+    t0 = timeline.start_epoch_ms
+    if t0 is None:
+        t0 = min(timestamps) if timestamps else 0
 
     return {
         "meeting_name": meeting_name,
@@ -312,7 +467,9 @@ def load_model(events_path, raw_dir):
         "chats": chats,
         "talking": talking,
         "camera_tracks": camera_tracks,
-        "polls": render_polls.parse_polls(events, t0),
+        "polls": polls,
+        "timeline": timeline,
+        "duration_seconds": timeline.duration_seconds,
     }
 
 
@@ -325,32 +482,56 @@ def active_participants(model, t):
     return result
 
 
-def extract_camera_frames(camera_tracks, base_dir):
+def ensure_camera_frames(camera_tracks, base_dir):
+    """Extract every visible camera once into a reusable per-recording cache."""
+
     for index, track in enumerate(camera_tracks):
         out_dir = os.path.join(base_dir, f"cam_{index:02d}")
+        marker = os.path.join(out_dir, ".done")
+        if os.path.isfile(marker):
+            track["frames"] = sorted(glob.glob(os.path.join(out_dir, "frame_*.jpg")))
+            continue
+        if os.path.isdir(out_dir):
+            shutil.rmtree(out_dir, ignore_errors=True)
         os.makedirs(out_dir, exist_ok=True)
-        subprocess.run([
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-i", track["path"],
-            "-vf", f"fps={RENDER_FPS}",
-            "-q:v", "2",
-            os.path.join(out_dir, "frame_%06d.jpg"),
-        ], check=True)
+        try:
+            subprocess.run([
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", track["path"],
+                "-vf", f"fps={RENDER_FPS}",
+                "-q:v", "2",
+                os.path.join(out_dir, "frame_%06d.jpg"),
+            ], check=True, timeout=14400)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(
+                f"camera {index}: {track['file']} skipped: {error}",
+                flush=True,
+            )
+            track["frames"] = []
+            open(marker, "w", encoding="utf-8").close()
+            continue
         track["frames"] = sorted(glob.glob(os.path.join(out_dir, "frame_*.jpg")))
+        open(marker, "w", encoding="utf-8").close()
         print(f"camera {index}: {track['file']} -> {len(track['frames'])} frames", flush=True)
 
 
 def active_cameras_for(model, participant, t):
     result = []
+    timeline = model["timeline"]
+    raw_time = timeline.raw_time_for(t)
+    if raw_time is None:
+        return result
     for track in model["camera_tracks"]:
         if track["participant"] is not participant:
             continue
-        if not (track["start"] <= t < track["end"]):
+        if not any(start <= t < end for start, end in track["visible"]):
             continue
-        frame_index = int((t - track["start"]) * RENDER_FPS)
+        frame_index = int(
+            (raw_time - track["raw_file_start_ms"]) / 1000.0 * RENDER_FPS
+        )
         if 0 <= frame_index < len(track["frames"]):
             result.append((track, track["frames"][frame_index]))
-    result.sort(key=lambda item: item[0]["start"])
+    result.sort(key=lambda item: item[0]["visible"][0][0])
     return result
 
 
@@ -725,7 +906,10 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
         )
         draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=26, fill=PANEL, outline="#1f2937", width=2)
         draw.text((sx + 24, sy + 18), "Чат", font=fonts["chat_title"], fill=TEXT)
-        visible_chats = [c for c in model["chats"] if c["time"] <= t]
+        visible_chats = [
+            c for c in model["chats"]
+            if c["time"] <= t and (c.get("out") is None or t < c["out"])
+        ]
         draw.text((sx + sw - 24, sy + 28), str(len(visible_chats)), font=fonts["meta"], fill=MUTED, anchor="ra")
         draw.line([sx + 24, sy + 60, sx + sw - 24, sy + 60], fill="#1f2937", width=2)
 
@@ -783,11 +967,13 @@ def main():
     parser.add_argument("--status-recording", default="")
     parser.add_argument("--status-base", type=float, default=0.0)
     parser.add_argument("--status-span", type=float, default=1.0)
+    parser.add_argument("--chat-xml")
+    parser.add_argument("--camera-cache-dir")
     parser.add_argument("--keep-frames", action="store_true")
     args = parser.parse_args()
 
     raw_dir = os.path.dirname(os.path.abspath(args.events))
-    model = load_model(args.events, raw_dir)
+    model = load_model(args.events, raw_dir, chat_xml=args.chat_xml)
     full_duration = probe_duration(args.video)
     start = max(0.0, args.start)
     duration = (
@@ -802,7 +988,10 @@ def main():
     os.makedirs(frames_dir, exist_ok=True)
 
     if model["camera_tracks"]:
-        extract_camera_frames(model["camera_tracks"], os.path.join(frames_dir, "camera"))
+        camera_cache = args.camera_cache_dir or os.path.join(
+            os.path.dirname(os.path.abspath(frames_dir)), "camera-cache",
+        )
+        ensure_camera_frames(model["camera_tracks"], camera_cache)
 
     fonts = {
         "small": font(13, bold=True),

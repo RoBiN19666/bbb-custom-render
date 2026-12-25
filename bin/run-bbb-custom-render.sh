@@ -41,26 +41,50 @@ RENDER_STARTED=""
 GALLERY_RENDER="/opt/bbb-custom/render_pilot.py"
 SCREEN_RENDER="/opt/bbb-custom/render_screenshare_pilot.py"
 ACTIVITY_GUARD="/opt/bbb-custom/activity_guard.py"
+RENDER_STATUS="/opt/bbb-custom/render_status.py"
 CUSTOM_AUDIO_FILTER="loudnorm=I=-16:TP=-1.5:LRA=11"
+CHAT_XML="$RECORDING_DIR/slides_new.xml"
+CAMERA_CACHE="$WORK_DIR/camera-cache"
 
 DESKSHARE_VIDEO="$RECORDING_DIR/deskshare/deskshare.webm"
 DESKSHARE_XML="$RECORDING_DIR/deskshare.xml"
 STATE_FILE="$STATE_DIR/$RECORDING_ID.done"
 IDLE_MARKER="$STATE_DIR/$RECORDING_ID.skipped-idle"
 STATUS_FILE="$STATUS_DIR/$RECORDING_ID.json"
+CONFIG_FILE="/etc/bbb-custom-render.conf"
+if [ -f "$CONFIG_FILE" ]; then
+    # shellcheck source=/dev/null
+    . "$CONFIG_FILE"
+fi
+FFPROBE_TIMEOUT="${FFPROBE_TIMEOUT:-30}"
+RENDER_TIMEOUT="${RENDER_TIMEOUT:-43200}"
+ENCODE_TIMEOUT="${ENCODE_TIMEOUT:-21600}"
+GUARD_TIMEOUT="${GUARD_TIMEOUT:-600}"
+
+ffprobe_t() {
+    timeout --kill-after=5s "$FFPROBE_TIMEOUT" ffprobe "$@"
+}
 
 is_valid_video() {
     local file="$1"
     local duration
 
     [ -s "$file" ] || return 1
-    duration=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
+    duration=$(ffprobe_t -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
     case "$duration" in
         ''|*N/A*|*nan*) return 1 ;;
     esac
     awk -v d="$duration" 'BEGIN { exit !(d > 0.5) }' || return 1
-    ffprobe -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$file" 2>/dev/null | grep -qx 'video' || return 1
+    ffprobe_t -v error -select_streams v:0 -show_entries stream=codec_type -of csv=p=0 "$file" 2>/dev/null | grep -qx 'video' || return 1
     return 0
+}
+
+has_audio() {
+    local file="$1"
+    [ -s "$file" ] || return 1
+    ffprobe_t -v error -select_streams a:0 \
+        -show_entries stream=codec_type -of csv=p=0 "$file" 2>/dev/null \
+        | grep -qx 'audio'
 }
 
 write_status() {
@@ -72,21 +96,31 @@ write_status() {
     [ "$DRY_RUN" -eq 1 ] && return 0
     mkdir -p "$STATUS_DIR" 2>/dev/null || return 0
     local temporary="$STATUS_DIR/.$RECORDING_ID.$$.tmp"
-    local started_field=""
-    if [ -n "$RENDER_STARTED" ]; then
-        started_field=",\"started\":$RENDER_STARTED"
-    fi
-    printf '{"recording":"%s","state":"%s","percent":%s,"stage":"%s","message":"%s","updated":%s%s}\n' \
-        "$RECORDING_ID" "$state" "$percent" "$stage" "$message" "$(date +%s)" "$started_field" \
-        > "$temporary" 2>/dev/null || return 0
+    python3 "$RENDER_STATUS" "$temporary" "$RECORDING_ID" "$state" \
+        "$percent" "$stage" "$message" "${RENDER_STARTED:-}" \
+        >/dev/null 2>&1 || return 0
     mv -f "$temporary" "$STATUS_FILE" 2>/dev/null || rm -f "$temporary"
     chmod 644 "$STATUS_FILE" 2>/dev/null || true
 }
 
 if [ "$DRY_RUN" -eq 0 ] && [ "$FORCE" -eq 0 ] && [ -f "$STATE_FILE" ]; then
-    echo "custom render already done: $RECORDING_ID"
-    write_status "done" 100 "Готово" "Видео уже готово"
-    exit 0
+    if is_valid_video "$VIDEO"; then
+        video_mtime=$(stat -c %Y "$VIDEO" 2>/dev/null || echo 0)
+        state_mtime=$(stat -c %Y "$STATE_FILE" 2>/dev/null || echo 0)
+        if [ "$video_mtime" -le "$((state_mtime + 2))" ]; then
+            # The state marker is only valid for the video that was in place
+            # when the custom render finished.  If the source was rebuilt
+            # later (video is newer), fall through and render it again.
+            rm -f "$BACKUP_DIR/$RECORDING_ID.mp4"
+            echo "custom render already done: $RECORDING_ID"
+            write_status "done" 100 "Готово" "Видео уже готово"
+            exit 0
+        fi
+        echo "custom render: source is newer than state marker, re-rendering: $RECORDING_ID"
+    else
+        echo "custom render: state marker without valid video, re-rendering: $RECORDING_ID"
+    fi
+    rm -f "$STATE_FILE"
 fi
 if [ "$FORCE" -eq 0 ] && [ -f "$IDLE_MARKER" ]; then
     echo "custom render skipped (idle recording): $RECORDING_ID"
@@ -100,9 +134,25 @@ if [ ! -f "$RECORDING_DIR/metadata.xml" ]; then
     exit 0
 fi
 
+# A render interrupted after the custom file was moved (or after a previous
+# failure) leaves the original bbb-dl source in the backup.  Restore it
+# before validating/rendering so we never feed an already-custom video back
+# into the renderer (which would overlay participants and chat twice).
+if [ "$DRY_RUN" -eq 0 ] && [ -f "$BACKUP_DIR/$RECORDING_ID.mp4" ]; then
+    echo "custom render: restoring original source from backup: $RECORDING_ID"
+    if cp -a "$BACKUP_DIR/$RECORDING_ID.mp4" "$VIDEO"; then
+        rm -f "$BACKUP_DIR/$RECORDING_ID.mp4"
+    else
+        echo "custom render failed to restore backup: $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Не удалось восстановить исходник"
+        exit 1
+    fi
+fi
+
 TRIM=0
 if [ "$DRY_RUN" -eq 0 ] && [ -f "$ACTIVITY_GUARD" ]; then
-    guard_json=$(python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --aggressive)
+    guard_json=$(timeout --kill-after=30s "$GUARD_TIMEOUT" \
+        python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --aggressive)
     guard_rc=$?
     printf '%s\n' "$guard_json"
     if [ "$guard_rc" -eq 3 ]; then
@@ -136,7 +186,7 @@ if [ -f "$DESKSHARE_VIDEO" ] && [ -s "$DESKSHARE_XML" ]; then
 elif [ -f "$RECORDING_DIR/shapes.svg" ] && grep -q 'svgs/slide' "$RECORDING_DIR/shapes.svg" 2>/dev/null; then
     MODE="slides"
 else
-    vinfo=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration,nb_frames -of csv=p=0 "$VIDEO" 2>/dev/null | head -1)
+    vinfo=$(ffprobe_t -v error -select_streams v:0 -show_entries stream=duration,nb_frames -of csv=p=0 "$VIDEO" 2>/dev/null | head -1)
     IFS=',' read -r VDUR VFRAMES <<< "$vinfo"
     STATIC=0
     case "$VDUR" in
@@ -179,14 +229,6 @@ fi
 RENDER_STARTED=$(date +%s)
 write_status "render" 0 "Рендер видео" "Подготовка"
 
-# If a backup already exists but the state marker disappeared (crash during a
-# previous run), do not render a video that may already be the custom one.
-if [ "$FORCE" -eq 0 ] && [ -f "$BACKUP_DIR/$RECORDING_ID.mp4" ] && [ ! -f "$STATE_FILE" ]; then
-    echo "custom render skipped (backup exists without state marker): $RECORDING_ID"
-    write_status "failed" 0 "Ошибка обработки" "Есть резервная копия без отметки"
-    exit 1
-fi
-
 mkdir -p "$WORK_DIR" "$BACKUP_DIR" "$STATE_DIR" || exit 1
 rm -rf "$WORK_DIR"
 mkdir -p "$WORK_DIR" || exit 1
@@ -202,8 +244,10 @@ render_segment() {
     local progress_span="$6"
 
     if [ "$MODE" = "screenshare" ]; then
-        python3 "$SCREEN_RENDER" \
+        timeout --kill-after=30s "$RENDER_TIMEOUT" python3 "$SCREEN_RENDER" \
             --events "$EVENTS" \
+            --chat-xml "$CHAT_XML" \
+            --camera-cache-dir "$CAMERA_CACHE" \
             --video "$VIDEO" \
             --deskshare-video "$DESKSHARE_VIDEO" \
             --deskshare-xml "$DESKSHARE_XML" \
@@ -217,8 +261,10 @@ render_segment() {
             --status-span "$progress_span" \
             --fallback-gallery
     elif [ "$MODE" = "slides" ]; then
-        python3 "$SCREEN_RENDER" \
+        timeout --kill-after=30s "$RENDER_TIMEOUT" python3 "$SCREEN_RENDER" \
             --events "$EVENTS" \
+            --chat-xml "$CHAT_XML" \
+            --camera-cache-dir "$CAMERA_CACHE" \
             --video "$VIDEO" \
             --slides-svg "$RECORDING_DIR/shapes.svg" \
             --slides-video "$VIDEO" \
@@ -234,8 +280,10 @@ render_segment() {
             --status-span "$progress_span" \
             --fallback-gallery
     else
-        python3 "$GALLERY_RENDER" \
+        timeout --kill-after=30s "$RENDER_TIMEOUT" python3 "$GALLERY_RENDER" \
             --events "$EVENTS" \
+            --chat-xml "$CHAT_XML" \
+            --camera-cache-dir "$CAMERA_CACHE" \
             --video "$VIDEO" \
             --out "$out" \
             --frames-dir "$FRAMES_DIR" \
@@ -252,7 +300,7 @@ probe_segment_duration() {
     local file="$1"
     local duration
 
-    duration=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
+    duration=$(ffprobe_t -v error -show_entries format=duration -of default=nw=1:nk=1 "$file" 2>/dev/null) || return 1
     case "$duration" in
         ''|*N/A*|*nan*) return 1 ;;
     esac
@@ -269,7 +317,8 @@ elapsed_offset=0
 
 if [ "$TRIM" -eq 1 ]; then
     mapfile -t TRIM_WINDOWS < <(
-        python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --aggressive --windows-only
+        timeout --kill-after=30s "$GUARD_TIMEOUT" \
+            python3 "$ACTIVITY_GUARD" "$RECORDING_ID" --aggressive --windows-only
     )
     if [ "${#TRIM_WINDOWS[@]}" -eq 0 ]; then
         echo "custom render failed: no trim windows for $RECORDING_ID"
@@ -342,7 +391,7 @@ if [ "$segment_count" -eq 1 ]; then
 else
     VIDEO_INPUT="$WORK_DIR/video-only.mp4"
     echo "custom render: concatenating $segment_count video segment(s) for $RECORDING_ID"
-    if ! ffmpeg -y -loglevel warning -f concat -safe 0 -i "$SEGMENT_LIST" \
+    if ! timeout --kill-after=30s "$ENCODE_TIMEOUT" ffmpeg -y -loglevel warning -f concat -safe 0 -i "$SEGMENT_LIST" \
         -c copy -an -movflags +faststart "$VIDEO_INPUT"; then
         echo "custom render failed concatenating segments: $RECORDING_ID"
         write_status "failed" 0 "Ошибка обработки" "Ошибка склейки сегментов"
@@ -351,40 +400,53 @@ else
     fi
 fi
 
-AUDIO_FILTER=""
-for ((index = 0; index < segment_count; index++)); do
-    segment_start="${SEGMENT_STARTS[$index]}"
-    segment_duration_actual="${SEGMENT_DURATIONS[$index]}"
-    segment_end=$(awk -v a="$segment_start" -v b="$segment_duration_actual" 'BEGIN { printf "%.6f", a + b }')
-    part="[1:a]atrim=start=${segment_start}:end=${segment_end},asetpts=PTS-STARTPTS[a${index}]"
-    if [ -n "$AUDIO_FILTER" ]; then
-        AUDIO_FILTER+=";"
-    fi
-    AUDIO_FILTER+="$part"
-done
-if [ "$segment_count" -eq 1 ]; then
-    AUDIO_FILTER+=";[a0]loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
-else
-    AUDIO_LABELS=""
+if has_audio "$VIDEO"; then
+    AUDIO_FILTER=""
     for ((index = 0; index < segment_count; index++)); do
-        AUDIO_LABELS+="[a${index}]"
+        segment_start="${SEGMENT_STARTS[$index]}"
+        segment_duration_actual="${SEGMENT_DURATIONS[$index]}"
+        segment_end=$(awk -v a="$segment_start" -v b="$segment_duration_actual" 'BEGIN { printf "%.6f", a + b }')
+        part="[1:a]atrim=start=${segment_start}:end=${segment_end},asetpts=PTS-STARTPTS[a${index}]"
+        if [ -n "$AUDIO_FILTER" ]; then
+            AUDIO_FILTER+=";"
+        fi
+        AUDIO_FILTER+="$part"
     done
-    AUDIO_FILTER+=";${AUDIO_LABELS}concat=n=${segment_count}:v=0:a=1[aconcat];[aconcat]loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
-fi
+    if [ "$segment_count" -eq 1 ]; then
+        AUDIO_FILTER+=";[a0]loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+    else
+        AUDIO_LABELS=""
+        for ((index = 0; index < segment_count; index++)); do
+            AUDIO_LABELS+="[a${index}]"
+        done
+        AUDIO_FILTER+=";${AUDIO_LABELS}concat=n=${segment_count}:v=0:a=1[aconcat];[aconcat]loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+    fi
 
-echo "custom render: encoding $segment_count segment(s) with one audio timeline for $RECORDING_ID"
-write_status "encoding" 99.5 "Сборка видео" "Финальная аудиодорожка"
-if ! ffmpeg -y -loglevel warning -fflags +genpts \
-    -i "$VIDEO_INPUT" -i "$VIDEO" \
-    -filter_complex "$AUDIO_FILTER" \
-    -map 0:v:0 -map "[aout]" \
-    -c:v copy -c:a aac -b:a 160k -ar 48000 -ac 2 \
-    -shortest \
-    -movflags +faststart "$CUSTOM_TMP"; then
-    echo "custom render failed final audio/video assembly: $RECORDING_ID"
-    write_status "failed" 0 "Ошибка обработки" "Ошибка финальной сборки"
-    rm -rf "$WORK_DIR"
-    exit 1
+    echo "custom render: encoding $segment_count segment(s) with one audio timeline for $RECORDING_ID"
+    write_status "encoding" 99.5 "Сборка видео" "Финальная аудиодорожка"
+    if ! timeout --kill-after=30s "$ENCODE_TIMEOUT" ffmpeg -y -loglevel warning -fflags +genpts \
+        -i "$VIDEO_INPUT" -i "$VIDEO" \
+        -filter_complex "$AUDIO_FILTER" \
+        -map 0:v:0 -map "[aout]" \
+        -c:v copy -c:a aac -b:a 160k -ar 48000 -ac 2 \
+        -shortest \
+        -movflags +faststart "$CUSTOM_TMP"; then
+        echo "custom render failed final audio/video assembly: $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Ошибка финальной сборки"
+        rm -rf "$WORK_DIR"
+        exit 1
+    fi
+else
+    echo "custom render: source has no audio, writing video-only output: $RECORDING_ID"
+    write_status "encoding" 99.5 "Сборка видео" "Видео без звука"
+    if ! timeout --kill-after=30s "$ENCODE_TIMEOUT" ffmpeg -y -loglevel warning -fflags +genpts \
+        -i "$VIDEO_INPUT" -map 0:v:0 -c:v copy -an \
+        -movflags +faststart "$CUSTOM_TMP"; then
+        echo "custom render failed final video-only assembly: $RECORDING_ID"
+        write_status "failed" 0 "Ошибка обработки" "Ошибка финальной сборки"
+        rm -rf "$WORK_DIR"
+        exit 1
+    fi
 fi
 
 if ! is_valid_video "$CUSTOM_TMP"; then
@@ -395,8 +457,17 @@ if ! is_valid_video "$CUSTOM_TMP"; then
 fi
 
 if [ ! -f "$BACKUP_DIR/$RECORDING_ID.mp4" ]; then
-    cp -a "$VIDEO" "$BACKUP_DIR/$RECORDING_ID.mp4" || {
+    backup_temporary="$BACKUP_DIR/$RECORDING_ID.mp4.$$.tmp"
+    cp -a "$VIDEO" "$backup_temporary" || {
         echo "custom render could not back up original: $RECORDING_ID"
+        rm -f "$backup_temporary"
+        write_status "failed" 0 "Ошибка обработки" "Ошибка резервной копии"
+        rm -rf "$WORK_DIR"
+        exit 1
+    }
+    mv -f "$backup_temporary" "$BACKUP_DIR/$RECORDING_ID.mp4" || {
+        echo "custom render could not finalize original backup: $RECORDING_ID"
+        rm -f "$backup_temporary"
         write_status "failed" 0 "Ошибка обработки" "Ошибка резервной копии"
         rm -rf "$WORK_DIR"
         exit 1
@@ -412,7 +483,9 @@ chmod 644 "$VIDEO" 2>/dev/null || true
 if ! is_valid_video "$VIDEO"; then
     echo "custom render failed final validation: $RECORDING_ID"
     if [ -f "$BACKUP_DIR/$RECORDING_ID.mp4" ]; then
-        cp -a "$BACKUP_DIR/$RECORDING_ID.mp4" "$VIDEO" || true
+        if cp -a "$BACKUP_DIR/$RECORDING_ID.mp4" "$VIDEO"; then
+            rm -f "$BACKUP_DIR/$RECORDING_ID.mp4"
+        fi
     fi
     write_status "failed" 0 "Ошибка обработки" "Финальная проверка не прошла"
     rm -rf "$WORK_DIR"

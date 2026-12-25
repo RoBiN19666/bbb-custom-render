@@ -26,7 +26,9 @@ PANEL_3 = "#334155"
 TRACK = "#1e293b"
 
 
-def _event_time(event, t0):
+def _event_time(event, t0, timeline=None):
+    if timeline is not None:
+        return timeline.map_event_time(event, span_only=True)
     value = event.findtext("timestampUTC")
     if value:
         try:
@@ -94,7 +96,7 @@ def _parse_options(value):
     return options
 
 
-def parse_polls(events, t0):
+def parse_polls(events, t0, timeline=None):
     """Build a time-ordered poll list from raw BBB events."""
     polls = {}
     order = []
@@ -108,7 +110,7 @@ def parse_polls(events, t0):
             "PollStoppedRecordEvent",
         ):
             continue
-        timestamp = _event_time(event, t0)
+        timestamp = _event_time(event, t0, timeline)
         if timestamp is None:
             continue
         poll_id = event.findtext("pollId") or ""

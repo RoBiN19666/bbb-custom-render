@@ -82,42 +82,40 @@ const shapes = (input.shapes || []).slice().sort((first, second) => {
 
 for (const original of shapes) {
   const shape = { ...original };
-  let renderer;
-
-  switch (shape.type) {
-    case 'draw':
-      renderer = new Draw(shape);
-      break;
-    case 'highlight':
-      shape.opacity = 0.3;
-      renderer = new Highlight(shape);
-      break;
-    case 'text':
-      if (!shape.props?.text || shape.props?.size == null) continue;
-      renderer = new TextShape(shape);
-      break;
-    case 'geo':
-      renderer = createGeoObject(shape);
-      break;
-    case 'line':
-      renderer = new Line(shape);
-      break;
-    case 'arrow':
-      renderer = new Arrow(shape);
-      break;
-    case 'note':
-      renderer = new StickyNote(shape);
-      break;
-    case 'frame':
-    case 'poll':
-      // These live only on BBB's own whiteboard and are not used for slide
-      // annotations. Keeping them out avoids needing the full editor state.
-      continue;
-    default:
-      continue;
-  }
-
   try {
+    let renderer;
+    switch (shape.type) {
+      case 'draw':
+        renderer = new Draw(shape);
+        break;
+      case 'highlight':
+        shape.opacity = 0.3;
+        renderer = new Highlight(shape);
+        break;
+      case 'text':
+        if (!shape.props?.text || shape.props?.size == null) continue;
+        renderer = new TextShape(shape);
+        break;
+      case 'geo':
+        renderer = createGeoObject(shape);
+        break;
+      case 'line':
+        renderer = new Line(shape);
+        break;
+      case 'arrow':
+        renderer = new Arrow(shape);
+        break;
+      case 'note':
+        renderer = new StickyNote(shape);
+        break;
+      case 'frame':
+      case 'poll':
+        // These live only on BBB's own whiteboard and are not used for
+        // slide annotations.
+        continue;
+      default:
+        continue;
+    }
     canvas.add(await renderer.draw());
   } catch (error) {
     console.error(

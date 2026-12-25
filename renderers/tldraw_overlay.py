@@ -91,6 +91,8 @@ class TldrawOverlay:
         self.cache_dir = cache_dir
         self._tldraw = None
         self._memory_cache = OrderedDict()
+        self._consecutive_failures = 0
+        self._disabled = False
         if cache_dir:
             os.makedirs(cache_dir, exist_ok=True)
 
@@ -164,6 +166,8 @@ class TldrawOverlay:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:20]
 
     def _page_overlay(self, shapes, slide_width, slide_height):
+        if self._disabled:
+            raise RuntimeError("tldraw overlay disabled after repeated failures")
         state_hash = self._state_hash(shapes, slide_width, slide_height)
         memory_key = ("page", state_hash)
         cached = self._cache_get(memory_key)
@@ -177,41 +181,47 @@ class TldrawOverlay:
         page_width = slide_width * scale
         page_height = slide_height * scale
         png_path = os.path.join(self.cache_dir or tempfile.gettempdir(), f"tldraw-{state_hash}.png")
-        if not os.path.isfile(png_path):
-            with tempfile.TemporaryDirectory(prefix="bbb-tldraw-") as temp_dir:
-                input_path = os.path.join(temp_dir, "shapes.json")
-                svg_path = os.path.join(temp_dir, "shapes.svg")
-                with open(input_path, "w", encoding="utf-8") as input_file:
-                    json.dump(
-                        {
-                            "width": page_width,
-                            "height": page_height,
-                            "scale": OVERLAY_SCALE,
-                            "shapes": shapes,
-                        },
-                        input_file,
+        try:
+            if not os.path.isfile(png_path):
+                with tempfile.TemporaryDirectory(prefix="bbb-tldraw-") as temp_dir:
+                    input_path = os.path.join(temp_dir, "shapes.json")
+                    svg_path = os.path.join(temp_dir, "shapes.svg")
+                    with open(input_path, "w", encoding="utf-8") as input_file:
+                        json.dump(
+                            {
+                                "width": page_width,
+                                "height": page_height,
+                                "scale": OVERLAY_SCALE,
+                                "shapes": shapes,
+                            },
+                            input_file,
+                        )
+                    environment = os.environ.copy()
+                    environment["BBB_ANNOTATIONS_DIR"] = ANNOTATIONS_DIR
+                    if shutil.which(NODE_BIN):
+                        subprocess.run(
+                            [NODE_BIN, NODE_RENDERER, input_path, svg_path],
+                            cwd=ANNOTATIONS_DIR,
+                            env=environment,
+                            check=True,
+                            stdout=subprocess.DEVNULL,
+                            timeout=300,
+                        )
+                    else:
+                        raise RuntimeError(f"node is not installed: {NODE_BIN}")
+                    temporary_png = png_path + f".{os.getpid()}.tmp"
+                    cairosvg.svg2png(
+                        url=svg_path,
+                        write_to=temporary_png,
                     )
-                environment = os.environ.copy()
-                environment["BBB_ANNOTATIONS_DIR"] = ANNOTATIONS_DIR
-                if shutil.which(NODE_BIN):
-                    subprocess.run(
-                        [NODE_BIN, NODE_RENDERER, input_path, svg_path],
-                        cwd=ANNOTATIONS_DIR,
-                        env=environment,
-                        check=True,
-                        stdout=subprocess.DEVNULL,
-                    )
-                else:
-                    raise RuntimeError(f"node is not installed: {NODE_BIN}")
-                temporary_png = png_path + f".{os.getpid()}.tmp"
-                cairosvg.svg2png(
-                    url=svg_path,
-                    write_to=temporary_png,
-                    unsafe=True,
-                )
-                os.replace(temporary_png, png_path)
-
-        image = Image.open(png_path).convert("RGBA")
+                    os.replace(temporary_png, png_path)
+            image = Image.open(png_path).convert("RGBA")
+        except Exception:
+            self._consecutive_failures += 1
+            if self._consecutive_failures >= 3:
+                self._disabled = True
+            raise
+        self._consecutive_failures = 0
         self._cache_put(memory_key, image)
         return image, state_hash
 
@@ -236,6 +246,8 @@ class TldrawOverlay:
     def overlay_frame(self, time_value, image_id, slide_width, slide_height, frame_size):
         """Return a transparent frame-sized overlay, or None."""
 
+        if self._disabled:
+            return None
         slide = self._slide_data(image_id)
         if not slide:
             return None
