@@ -295,11 +295,12 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         font=fonts["small"], fill=MUTED,
     )
     label = content_label if content_label is not None else f"Экран: {screen_presenter}"
-    draw.text(
-        (MAIN_X + MAIN_W - 24, CONTENT_Y + 13),
-        pilot.fit_text(draw, label, fonts["screen_name"], MAIN_W - 380),
-        font=fonts["screen_name"], fill=TEXT, anchor="ra",
-    )
+    if label:
+        draw.text(
+            (MAIN_X + MAIN_W - 24, CONTENT_Y + 13),
+            pilot.fit_text(draw, label, fonts["screen_name"], MAIN_W - 380),
+            font=fonts["screen_name"], fill=TEXT, anchor="ra",
+        )
 
     active_content = current_event(desk_events, t_abs)
     if active_content:
@@ -511,7 +512,7 @@ def main():
             tldraw = TldrawOverlay(args.tldraw_json, panzooms, cache_dir)
         presenter_starts = []
         content_heading = "ПРЕЗЕНТАЦИЯ"
-        content_label = "Презентация"
+        content_label = ""
     else:
         if not args.deskshare_video or not args.deskshare_xml:
             parser.error("provide either --slides-svg or --deskshare-video with --deskshare-xml")
