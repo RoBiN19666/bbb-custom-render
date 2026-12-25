@@ -346,6 +346,25 @@ def is_talking(model, participant, t):
     return False
 
 
+def draw_badge(draw, text, x, y, font, color, align="left"):
+    """Draw a compact dark pill without covering the participant name."""
+
+    bbox = draw.textbbox((0, 0), text, font=font)
+    text_width = bbox[2] - bbox[0]
+    text_height = bbox[3] - bbox[1]
+    pad_x, pad_y = 10, 5
+    if align == "right":
+        x -= text_width + pad_x * 2
+    draw.rounded_rectangle(
+        [x, y, x + text_width + pad_x * 2, y + text_height + pad_y * 2],
+        radius=11, fill="#0b1220", outline=PANEL_3, width=1,
+    )
+    draw.text(
+        (x + pad_x - bbox[0], y + pad_y - bbox[1]),
+        text, font=font, fill=color,
+    )
+
+
 def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=False):
     tile_w, tile_h = x1 - x0, y1 - y0
     radius = 26 if spotlight else 20
@@ -395,27 +414,22 @@ def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=F
     ) if spotlight else font(
         max(16, min(28, int(tile_h * 0.095))), bold=True,
     )
-    info_font = font(21) if spotlight else font(
-        max(12, min(18, int(tile_h * 0.065))), bold=False,
-    )
+    badge_font = font(max(12, min(18, int(min(tile_w, tile_h) * 0.05))), bold=True)
     draw.text(
-        (x0 + 16, y1 - bar_h + (9 if spotlight else 8)),
+        (x0 + 16, y1 - bar_h / 2),
         fit_text(draw, p["name"], name_font, tile_w - 32),
-        font=name_font, fill=TEXT,
+        font=name_font, fill=TEXT, anchor="lm",
     )
+    if p["role"] == "MODERATOR":
+        draw_badge(draw, "Модератор", x0 + 12, y0 + 12, badge_font, TEXT)
     if speaking:
-        info, info_color = "● Говорит", ACCENT
+        draw_badge(draw, "● Говорит", x1 - 12, y0 + 12, badge_font, ACCENT, align="right")
     elif item["cam_count"] > 1:
-        info = f"камера {item['cam_index']}/{item['cam_count']}"
-        info_color = MUTED
-    else:
-        info = "Модератор" if p["role"] == "MODERATOR" else "Участник"
-        info_color = MUTED
-    draw.text(
-        (x0 + 16, y1 - (32 if spotlight else 23)),
-        fit_text(draw, info, info_font, tile_w - 32),
-        font=info_font, fill=info_color,
-    )
+        draw_badge(
+            draw,
+            f"камера {item['cam_index']}/{item['cam_count']}",
+            x1 - 12, y0 + 12, badge_font, MUTED, align="right",
+        )
     draw.rounded_rectangle(
         [x0, y0, x1, y1], radius=radius, outline=border,
         width=8 if speaking else 3,
@@ -444,17 +458,11 @@ def draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking):
         fit_text(draw, p["name"], name_font, tile_w - 36),
         font=name_font, fill=TEXT, anchor="mm",
     )
-    role_font = font(max(17, min(24, int(tile_h * 0.042))), bold=False)
+    badge_font = font(max(13, min(18, int(min(tile_w, tile_h) * 0.05))), bold=True)
+    if p["role"] == "MODERATOR":
+        draw_badge(draw, "Модератор", x0 + 12, y0 + 12, badge_font, TEXT)
     if speaking:
-        role_text, role_color = "● Говорит", ACCENT
-    else:
-        role_text = "Модератор" if p["role"] == "MODERATOR" else "Участник"
-        role_color = MUTED
-    draw.text(
-        (cx, y0 + tile_h * 0.80),
-        fit_text(draw, role_text, role_font, tile_w - 36),
-        font=role_font, fill=role_color, anchor="mm",
-    )
+        draw_badge(draw, "● Говорит", x1 - 12, y0 + 12, badge_font, ACCENT, align="right")
 
 
 def draw_overflow_tile(draw, count, x0, y0, x1, y1):
