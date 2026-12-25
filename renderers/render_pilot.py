@@ -402,11 +402,22 @@ def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=F
         px = int(x0 + (tile_w - fitted.width) / 2)
         py = int(y0 + (ih - fitted.height) / 2)
     else:
-        fitted = ImageOps.fit(
+        background = ImageOps.fit(
             frame, (iw, ih), method=Image.Resampling.LANCZOS,
             centering=(0.5, 0.5),
         )
-        px, py = int(x0), int(y0)
+        background = background.filter(ImageFilter.GaussianBlur(20))
+        background = ImageEnhance.Brightness(background).enhance(0.35)
+        background_mask = Image.new("L", (iw, ih), 0)
+        ImageDraw.Draw(background_mask).rounded_rectangle(
+            [0, 0, iw - 1, ih - 1], radius=18, fill=255,
+        )
+        image.paste(background, (int(x0), int(y0)), background_mask)
+        fitted = ImageOps.contain(
+            frame, (iw, ih), method=Image.Resampling.LANCZOS,
+        )
+        px = int(x0 + (tile_w - fitted.width) / 2)
+        py = int(y0 + (ih - fitted.height) / 2)
     mask = Image.new("L", fitted.size, 0)
     ImageDraw.Draw(mask).rounded_rectangle(
         [0, 0, fitted.size[0] - 1, fitted.size[1] - 1],

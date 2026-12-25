@@ -187,9 +187,11 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
     border = ACCENT if speaking else PANEL_3
     if item["kind"] == "webcam":
         width_i, height_i = max(1, int(x1 - x0)), max(1, int(y1 - y0))
+        bar_h = 34
+        image_h = max(1, height_i - bar_h)
         frame = Image.open(item["frame"]).convert("RGB")
         background = ImageOps.fit(
-            frame, (width_i, height_i),
+            frame, (width_i, image_h),
             method=Image.Resampling.LANCZOS, centering=(0.5, 0.5),
         )
         background = background.filter(ImageFilter.GaussianBlur(18))
@@ -200,7 +202,7 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
         )
         image.paste(background, (int(x0), int(y0)), mask)
         fitted = ImageOps.contain(
-            frame, (width_i, height_i), method=Image.Resampling.LANCZOS,
+            frame, (width_i, image_h), method=Image.Resampling.LANCZOS,
         )
         fitted_mask = Image.new("L", fitted.size, 0)
         ImageDraw.Draw(fitted_mask).rounded_rectangle(
@@ -210,11 +212,10 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
             fitted,
             (
                 int(x0 + (width_i - fitted.width) / 2),
-                int(y0 + (height_i - fitted.height) / 2),
+                int(y0 + (image_h - fitted.height) / 2),
             ),
             fitted_mask,
         )
-        bar_h = 34
         bar = Image.new("RGBA", (width_i, bar_h), (15, 23, 42, 215))
         bar_mask = Image.new("L", bar.size, 0)
         ImageDraw.Draw(bar_mask).rounded_rectangle(

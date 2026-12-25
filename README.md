@@ -26,8 +26,8 @@ layout:
 - long chat sender names are clipped before the timestamp;
 - audio is normalized to AAC 48 kHz stereo; trim windows are assembled as one
   source-audio timeline and encoded once, so cuts do not accumulate A/V drift;
-- participant webcam tiles preserve the source camera aspect ratio inside the
-  sidebar (blurred background fill instead of vertical cropping/stretching);
+- participant webcam tiles in the gallery and the sidebar preserve the source
+  camera aspect ratio (blurred background fill instead of cropping/stretching);
 - annotations drawn on uploaded presentations and documents are overlaid on
   the slides using BBB's `tldraw.json` timeline: pen and highlighter strokes,
   text, shapes, arrows, lines, sticky notes, and undo/delete events are shown
