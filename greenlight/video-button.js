@@ -693,7 +693,15 @@
       refreshQueueSummary();
     }, 7000);
 
-    const observer = new MutationObserver(installButtons);
+    const observer = new MutationObserver(() => {
+      installButtons();
+      if (
+        !document.getElementById('bbb-custom-queue-summary') &&
+        document.querySelector('#server-recordings')
+      ) {
+        refreshQueueSummary();
+      }
+    });
 
     observer.observe(document.body, {
       childList: true,
