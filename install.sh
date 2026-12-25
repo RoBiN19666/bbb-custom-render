@@ -200,6 +200,14 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
         "$GREENLIGHT_CUSTOM_DIR/bbb-theme.css"
     install -m 644 "$PROJECT_DIR/greenlight/bbb-admin-extras.js" \
         "$GREENLIGHT_CUSTOM_DIR/bbb-admin-extras.js"
+    if [ -f "$GREENLIGHT_CUSTOM_DIR/ru.json" ]; then
+        sed -i 's/"lighten": "Светлый"/"lighten": "Дополнительный"/' \
+            "$GREENLIGHT_CUSTOM_DIR/ru.json"
+    fi
+    if [ -f "$GREENLIGHT_CUSTOM_DIR/en.json" ]; then
+        sed -i 's/"lighten": "Lighten"/"lighten": "Secondary"/' \
+            "$GREENLIGHT_CUSTOM_DIR/en.json"
+    fi
     if [ ! -f "$GREENLIGHT_CUSTOM_DIR/application.html.erb" ]; then
         install -m 644 "$PROJECT_DIR/greenlight/application.html.erb" \
             "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
@@ -213,7 +221,7 @@ if [ -d "$GREENLIGHT_CUSTOM_DIR" ]; then
             layout_changed=1
         fi
         if ! grep -q 'bbb-theme.css' "$GREENLIGHT_CUSTOM_DIR/application.html.erb"; then
-            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-18">\n  </head>#' \
+            sed -i 's#</head>#    <link rel="stylesheet" href="/bbb-theme.css?v=20261225-19">\n  </head>#' \
                 "$GREENLIGHT_CUSTOM_DIR/application.html.erb"
             layout_changed=1
         fi

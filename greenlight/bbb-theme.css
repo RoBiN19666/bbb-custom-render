@@ -273,6 +273,7 @@ html[data-bs-theme="dark"] .bbb-theme-toggle-thumb {
   --bs-tooltip-bg: #2b313b;
   --bs-link-color: var(--brand-color, #c4a55f);
   --bs-link-hover-color: color-mix(in srgb, var(--brand-color, #c4a55f) 80%, white);
+  --brand-color-soft: color-mix(in srgb, var(--brand-color-light, #b99a55) 18%, var(--brand-color, #b99a55) 22%, transparent);
 }
 
 html[data-bs-theme="dark"] body {
@@ -463,9 +464,9 @@ html[data-bs-theme="dark"] .btn-delete:hover {
 }
 
 html[data-bs-theme="dark"] .btn-brand-light {
-  background-color: var(--brand-color-light, #b99a55);
-  border-color: var(--brand-color-light, #b99a55);
-  color: var(--brand-color, #c4a55f);
+  background-color: var(--brand-color-soft);
+  border-color: var(--brand-color-soft);
+  color: color-mix(in srgb, var(--brand-color-light, #b99a55) 55%, var(--brand-color, #b99a55));
 }
 
 html[data-bs-theme="dark"] .btn-link {
@@ -526,7 +527,7 @@ html[data-bs-theme="dark"] #profile-avatar .avatar-icon-circle {
 }
 
 html[data-bs-theme="dark"] .icon-circle {
-  background-color: color-mix(in srgb, var(--brand-color-light, #b99a55) 28%, transparent) !important;
+  background-color: var(--brand-color-soft) !important;
 }
 
 html[data-bs-theme="dark"] .homepage-card-icon-circle {
@@ -566,11 +567,11 @@ html[data-bs-theme="dark"] .popover-body .btn-format-capture {
 }
 
 html[data-bs-theme="dark"] .recording-icon-circle {
-  background-color: color-mix(in srgb, var(--brand-color-light, #b99a55) 28%, transparent);
+  background-color: var(--brand-color-soft);
 }
 
 html[data-bs-theme="dark"] #room-card .room-icon {
-  background-color: color-mix(in srgb, var(--brand-color-light, #b99a55) 28%, transparent);
+  background-color: var(--brand-color-soft);
 }
 
 html[data-bs-theme="dark"] #room-card {
