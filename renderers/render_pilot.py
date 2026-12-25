@@ -49,6 +49,11 @@ MUTED = "#94a3b8"
 ACCENT = "#22c55e"
 ACCENT_SOFT = "#14532d"
 
+# Keep a recent speaker in the large/highlighted state through short pauses.
+# This prevents the stage/grid layout from flickering when a teacher pauses
+# for a couple of seconds while writing or thinking.
+SPEAKING_HOLD_SECONDS = 10.0
+
 PALETTE = [
     "#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa",
     "#f87171", "#22d3ee", "#fb923c", "#818cf8", "#4ade80",
@@ -153,6 +158,29 @@ def _merge_intervals(intervals):
         if result and start <= result[-1][1] + 1e-6:
             result[-1] = (result[-1][0], max(result[-1][1], end))
         else:
+            result.append((start, end))
+    return result
+
+
+def _talk_intervals(events, duration):
+    """Convert raw talking true/false events into published intervals."""
+
+    intervals = []
+    start = None
+    for time_value, value in events:
+        if value:
+            if start is None:
+                start = time_value
+        elif start is not None:
+            intervals.append((start, time_value))
+            start = None
+    if start is not None:
+        intervals.append((start, duration))
+    result = []
+    for start, end in intervals:
+        start = max(0.0, start)
+        end = min(duration, end)
+        if end > start:
             result.append((start, end))
     return result
 
@@ -417,6 +445,22 @@ def _build_talking(events, timeline):
     return result
 
 
+def _build_speaking_display(talking, participants, duration):
+    """Add held speaking intervals used by layout and highlighting."""
+
+    for participant in participants.values():
+        intervals = []
+        for user_id in participant.get("user_ids", ()):
+            intervals.extend(
+                _talk_intervals(talking.get(user_id, []), duration)
+            )
+        padded = [
+            (start, min(duration, end + SPEAKING_HOLD_SECONDS))
+            for start, end in intervals
+        ]
+        participant["speaking"] = _merge_intervals(padded)
+
+
 def load_model(events_path, raw_dir, chat_xml=None):
     root = ET.parse(events_path).getroot()
     events = root.findall("event")
@@ -442,6 +486,9 @@ def load_model(events_path, raw_dir, chat_xml=None):
             chat["sender_color"] = color_for(chat.get("sender") or "")
 
     talking = _build_talking(events, timeline)
+    _build_speaking_display(
+        talking, participants, timeline.duration_seconds,
+    )
     camera_tracks = _build_camera_tracks(
         events, timeline, raw_dir, meeting_id, user_map,
     )
@@ -479,6 +526,10 @@ def active_participants(model, t):
         p = model["participants"][key]
         if any(active_at(interval, t) for interval in p["intervals"]):
             result.append(p)
+    # Stable sort: recently speaking participants first, while preserving
+    # their join order inside each group so two alternating speakers do not
+    # constantly swap places.
+    result.sort(key=lambda participant: 0 if is_talking(model, participant, t) else 1)
     return result
 
 
@@ -536,6 +587,12 @@ def active_cameras_for(model, participant, t):
 
 
 def is_talking(model, participant, t):
+    """True while talking, or within the short post-speech hold."""
+
+    intervals = participant.get("speaking")
+    if intervals is not None:
+        return any(start <= t < end for start, end in intervals)
+    # Compatibility for callers that build a minimal participant by hand.
     for user_id in participant["user_ids"]:
         if talk_state(model["talking"].get(user_id, []), t):
             return True
@@ -808,9 +865,8 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
                 )
 
             others.sort(
-                key=lambda item: 0 if (
-                    item["kind"] == "webcam"
-                    and is_talking(model, item["participant"], t)
+                key=lambda item: 0 if is_talking(
+                    model, item["participant"], t
                 ) else 1
             )
             max_others = 16 - stage_count

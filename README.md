@@ -9,10 +9,16 @@ layout:
 - presentation slides — the slide timeline from `shapes.svg` is shown as the
   main content, with the same participant/chat sidebar;
 - no content — a full participant gallery with webcams and chat;
-- in the participant gallery, up to four simultaneous active speakers with
+- in the participant gallery, up to four recently speaking participants with
   webcams get large stage tiles (the whole camera frame is shown with a
   blurred background); if there are more than four, the remaining speakers
   are placed first in the compact grid;
+- a speaker stays in the enlarged/highlighted state for 10 seconds after the
+  last talking event; short pauses are treated as continuous speech, so a
+  teacher who pauses for a couple of seconds while writing does not make the
+  tile shrink and grow again; recently speaking participants are always
+  sorted first in the gallery, compact list and screen-share sidebar, with
+  stable join order inside each group;
 - up to 16 gallery tiles are shown; beyond that a `+N` counter represents the
   overflow tiles. The screen-share/slide participant sidebar shows up to 8
   tiles, with a `+N` tile when there are more;
