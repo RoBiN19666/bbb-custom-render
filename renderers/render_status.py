@@ -70,7 +70,10 @@ def run_ffmpeg_with_progress(
 ):
     """Run an encoding command and publish real progress from ffmpeg."""
     if not status_file:
-        subprocess.run(command, check=True, timeout=21600)
+        subprocess.run(
+            command, check=True, timeout=21600,
+            stdin=subprocess.DEVNULL,
+        )
         return
 
     progress_command = [
@@ -83,6 +86,7 @@ def run_ffmpeg_with_progress(
         text=True,
         bufsize=1,
         start_new_session=True,
+        stdin=subprocess.DEVNULL,
     )
     last_update = 0.0
     last_activity = [time.monotonic()]

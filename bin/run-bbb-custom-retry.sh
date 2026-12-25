@@ -74,12 +74,12 @@ for request in "$RETRY_DIR"/*.request; do
     video="$PUBLISHED_DIR/$recording_id/video.mp4"
     echo "retry start: $recording_id ($(date -Is), state=$state)"
     if is_valid_video "$video"; then
-        "$CUSTOM_RENDER" "$recording_id" --force
+        "$CUSTOM_RENDER" "$recording_id" --force </dev/null
         result=$?
     else
         # run-bbb-dl needs the same lock; release it for the source rebuild.
         flock -u 9
-        "$RUN_BBB_DL" "$recording_id"
+        "$RUN_BBB_DL" "$recording_id" </dev/null
         result=$?
         if ! flock -n 9; then
             echo "retry lock busy after bbb-dl: $recording_id"
@@ -87,7 +87,7 @@ for request in "$RETRY_DIR"/*.request; do
         fi
         state=$(status_state "$status_file")
         if [ "$state" = "queued" ] && is_valid_video "$video"; then
-            "$CUSTOM_RENDER" "$recording_id" --force
+            "$CUSTOM_RENDER" "$recording_id" --force </dev/null
             result=$?
         fi
     fi

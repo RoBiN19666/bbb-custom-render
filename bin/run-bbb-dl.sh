@@ -126,7 +126,7 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
 
     timeout --kill-after=30s "$BBB_DL_TIMEOUT" \
         "$BBB_DL" -scv -sw -od "$RECORDING_DIR" -f "$(basename "$TMP_VIDEO")" \
-        "$BBB_BASE_URL/$RECORDING_ID"
+        "$BBB_BASE_URL/$RECORDING_ID" </dev/null
 
     if is_valid_video "$TMP_VIDEO"; then
         mv -f "$TMP_VIDEO" "$VIDEO"
@@ -136,7 +136,7 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
         rm -f "$BACKUP_DIR/$RECORDING_ID.mp4"
         if [ -x "$CUSTOM_RENDER" ]; then
             echo "Кастомный рендер для $RECORDING_ID..."
-            if ! "$CUSTOM_RENDER" "$RECORDING_ID"; then
+            if ! "$CUSTOM_RENDER" "$RECORDING_ID" </dev/null; then
                 echo "Ошибка кастомного рендера для $RECORDING_ID; оставлен оригинал bbb-dl."
                 write_status "$RECORDING_ID" "failed" 0 "Ошибка обработки" "Кастомный рендер не удался"
                 failures=$((failures + 1))

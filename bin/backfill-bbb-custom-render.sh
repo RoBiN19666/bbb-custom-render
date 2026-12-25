@@ -37,7 +37,7 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
         continue
     fi
     echo "=== $(date -Is) $RECORDING_ID"
-    if ! "$CUSTOM_RENDER" "$RECORDING_ID"; then
+    if ! "$CUSTOM_RENDER" "$RECORDING_ID" </dev/null; then
         failures=$((failures + 1))
         echo "FAILED: $RECORDING_ID"
     fi

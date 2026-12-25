@@ -206,6 +206,7 @@ class TldrawOverlay:
                             check=True,
                             stdout=subprocess.DEVNULL,
                             timeout=300,
+                            stdin=subprocess.DEVNULL,
                         )
                     else:
                         raise RuntimeError(f"node is not installed: {NODE_BIN}")

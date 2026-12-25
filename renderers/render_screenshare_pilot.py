@@ -156,7 +156,7 @@ def extract_screen_frames(video_path, start, duration, base_dir):
         "-i", video_path,
         "-an", "-vf", f"fps={RENDER_FPS}", "-q:v", "2",
         os.path.join(base_dir, "screen_%06d.jpg"),
-    ], check=True, timeout=14400)
+    ], check=True, timeout=14400, stdin=subprocess.DEVNULL)
     return sorted(glob.glob(os.path.join(base_dir, "screen_*.jpg")))
 
 

@@ -501,7 +501,7 @@ def ensure_camera_frames(camera_tracks, base_dir):
                 "-vf", f"fps={RENDER_FPS}",
                 "-q:v", "2",
                 os.path.join(out_dir, "frame_%06d.jpg"),
-            ], check=True, timeout=14400)
+            ], check=True, timeout=14400, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.SubprocessError) as error:
             print(
                 f"camera {index}: {track['file']} skipped: {error}",
