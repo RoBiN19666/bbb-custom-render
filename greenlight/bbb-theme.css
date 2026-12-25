@@ -499,28 +499,34 @@ html[data-bs-theme="dark"] .homepage-card-icon-circle {
   box-shadow: 0 0 0 8px #171a20;
 }
 
-html[data-bs-theme="dark"] .recordings-list .btn-format-presentation {
+html[data-bs-theme="dark"] .recordings-list .btn-format-presentation,
+html[data-bs-theme="dark"] .popover-body .btn-format-presentation {
   background-color: rgb(202 165 95 / 16%);
   color: #e5c98f;
 }
 
-html[data-bs-theme="dark"] .recordings-list .btn-format-video {
+html[data-bs-theme="dark"] .recordings-list .btn-format-video,
+html[data-bs-theme="dark"] .popover-body .btn-format-video {
   background-color: rgb(78 143 255 / 18%);
   color: #a9c8ff;
 }
 
 html[data-bs-theme="dark"] .recordings-list .btn-format-podcast,
-html[data-bs-theme="dark"] .recordings-list .btn-format-statistics {
+html[data-bs-theme="dark"] .recordings-list .btn-format-statistics,
+html[data-bs-theme="dark"] .popover-body .btn-format-podcast,
+html[data-bs-theme="dark"] .popover-body .btn-format-statistics {
   background-color: rgb(105 112 255 / 18%);
   color: #c3c6ff;
 }
 
-html[data-bs-theme="dark"] .recordings-list .btn-format-notes {
+html[data-bs-theme="dark"] .recordings-list .btn-format-notes,
+html[data-bs-theme="dark"] .popover-body .btn-format-notes {
   background-color: #252b34;
   color: #ccd3df;
 }
 
-html[data-bs-theme="dark"] .recordings-list .btn-format-capture {
+html[data-bs-theme="dark"] .recordings-list .btn-format-capture,
+html[data-bs-theme="dark"] .popover-body .btn-format-capture {
   background-color: #252b34;
   color: #9bc4d9;
 }
@@ -585,6 +591,29 @@ html[data-bs-theme="dark"] .pagination .page-item.active .page-link {
   background-color: var(--brand-color, #b99a55);
   border-color: var(--brand-color, #b99a55);
   color: #17191e;
+}
+
+html[data-bs-theme="dark"] .Toastify__toast,
+html[data-bs-theme="dark"] .Toastify__toast-theme--light,
+html[data-bs-theme="dark"] .Toastify__toast-theme--dark {
+  background: #1d2128 !important;
+  border: 1px solid #343b47;
+  color: #e7eaf0 !important;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 35%);
+}
+
+html[data-bs-theme="dark"] .Toastify__toast-body {
+  color: #e7eaf0 !important;
+}
+
+html[data-bs-theme="dark"] .Toastify__close-button,
+html[data-bs-theme="dark"] .Toastify__close-button--light {
+  color: #aab2c0 !important;
+  opacity: 0.9;
+}
+
+html[data-bs-theme="dark"] .Toastify__progress-bar {
+  background: var(--brand-color, #b99a55) !important;
 }
 
 html[data-bs-theme="dark"] .bbb-queue-summary {
