@@ -1,4 +1,7 @@
 (() => {
+  if (window.__bbbThemeLoaded) return;
+  window.__bbbThemeLoaded = true;
+
   const STORAGE_KEY = 'bbb-greenlight-theme';
   const media = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -36,6 +39,10 @@
     const dark = document.documentElement.dataset.bsTheme === 'dark';
     document.querySelectorAll('.bbb-theme-toggle').forEach(toggle => {
       toggle.setAttribute('aria-checked', dark ? 'true' : 'false');
+      toggle.setAttribute(
+        'aria-label',
+        dark ? 'Переключить на светлую тему' : 'Переключить на тёмную тему'
+      );
       toggle.title = dark ? 'Светлая тема' : 'Тёмная тема';
     });
   }
@@ -46,6 +53,7 @@
     if (id) toggle.id = id;
     toggle.className = 'bbb-theme-toggle';
     toggle.setAttribute('role', 'switch');
+    toggle.setAttribute('aria-label', 'Переключить тему');
     toggle.innerHTML =
       '<span class="bbb-theme-toggle-icon" aria-hidden="true">☀</span>' +
       '<span class="bbb-theme-toggle-track"><span class="bbb-theme-toggle-thumb"></span></span>' +

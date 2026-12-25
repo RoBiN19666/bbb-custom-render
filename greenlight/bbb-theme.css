@@ -62,10 +62,8 @@
   vertical-align: top;
 }
 
-#server-recordings #recordings-table th:nth-child(5),
-#server-recordings #recordings-table td:nth-child(5) {
-  width: 128px;
-  max-width: 128px;
+#server-recordings #recordings-table .bbb-mp4-cell {
+    min-width: 128px;
 }
 
 /* Custom admin server/render tab and appearance favicon upload. */

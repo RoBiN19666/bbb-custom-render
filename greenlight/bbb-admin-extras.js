@@ -1,4 +1,7 @@
 (() => {
+  if (window.__bbbAdminExtrasLoaded) return;
+  window.__bbbAdminExtrasLoaded = true;
+
   const API_BASE = '/bbb-custom-admin-api';
   const NAV_ID = 'bbb-server-admin-tab';
   const PANEL_ID = 'bbb-server-admin-panel';
@@ -8,6 +11,24 @@
   let logTimer = null;
   let loadingSettings = false;
   let serverSystem = null;
+  let siteAdminAllowed = null;
+
+  fetch('/api/v1/sessions.json', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' }
+  }).then(async response => {
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const user = payload?.data || {};
+    const permissions = user.permissions || {};
+    return user.signed_in === true
+      && (user.super_admin === true
+          || String(permissions.ManageSiteSettings || '').toLowerCase() === 'true');
+  }).catch(() => null).then(allowed => {
+    siteAdminAllowed = allowed;
+    scheduleAdminExtras();
+  });
 
   async function adminApi(path, options = {}) {
     const method = options.method || 'GET';
@@ -53,6 +74,7 @@
   }
 
   function ensureServerNav() {
+    if (siteAdminAllowed !== true) return;
     const sidebar = document.querySelector('#admin-sidebar .nav');
     if (!sidebar) return;
     if (document.getElementById(NAV_ID)) return;
@@ -80,6 +102,7 @@
   }
 
   function ensureServerPanel() {
+    if (siteAdminAllowed !== true) return null;
     let panel = document.getElementById(PANEL_ID);
     if (panel) return panel;
     const tabContent = document.querySelector('#admin-panel .tab-content');
@@ -104,7 +127,7 @@
         </div>
         <div class="mt-3 small text-muted" id="bbb-stat-uptime"></div>
         <div class="mt-2 d-flex flex-wrap gap-2" id="bbb-stat-services"></div>
-        <div class="mt-3"><div class="progress bbb-queue-progress" style="height:6px;"><div class="progress-bar" id="bbb-queue-bar" style="width:0%;"></div></div><div class="small text-muted mt-1" id="bbb-queue-line"></div></div>
+        <div class="mt-3"><div class="progress bbb-queue-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="height:6px;"><div class="progress-bar" id="bbb-queue-bar" style="width:0%;"></div></div><div class="small text-muted mt-1" id="bbb-queue-line"></div></div>
       </div>
       <div class="bbb-admin-card card p-3 mb-4">
         <h5>Мощность рендера</h5>
@@ -301,7 +324,8 @@
   }
 
   async function refreshStats() {
-    if (!customTabActive || !document.getElementById(PANEL_ID)) return;
+    if (!customTabActive || document.hidden ||
+        !document.getElementById(PANEL_ID)) return;
     try {
       const payload = await adminApi('/stats');
       const system = payload.system || {};
@@ -331,7 +355,10 @@
       const active = queue.active;
       const percent = Number(active?.percent) || 0;
       const bar = document.getElementById('bbb-queue-bar');
-      if (bar) bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+      if (bar) {
+        bar.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+        bar.setAttribute('aria-valuenow', String(Math.round(percent)));
+      }
       text(
         document.getElementById('bbb-queue-line'),
         active
@@ -344,7 +371,8 @@
   }
 
   async function refreshLogs() {
-    if (!customTabActive) return;
+    if (!customTabActive || document.hidden ||
+        !document.getElementById(PANEL_ID)) return;
     const unit = document.getElementById('bbb-log-unit')?.value || 'bbb-dl';
     const lines = document.getElementById('bbb-log-lines')?.value || '250';
     const pre = document.getElementById('bbb-admin-log');
@@ -400,6 +428,7 @@
   }
 
   function ensureFaviconPanel() {
+    if (siteAdminAllowed !== true) return;
     if (location.pathname !== '/admin/site_settings') return;
     const pane = document.querySelector('#admin-panel .tab-pane.active');
     if (!pane) return;
@@ -434,6 +463,14 @@
     const file = input?.files?.[0];
     if (!file) {
       setMessage('bbb-favicon-message', 'Выберите файл иконки.', true);
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      setMessage('bbb-favicon-message', 'Файл больше 4 МБ.', true);
+      return;
+    }
+    if (!/\.(ico|png|jpe?g|webp)$/i.test(file.name || '')) {
+      setMessage('bbb-favicon-message', 'Поддерживаются PNG, JPG, WEBP и ICO.', true);
       return;
     }
     setMessage('bbb-favicon-message', 'Загружаю…');
@@ -481,6 +518,7 @@
   }
 
   function ensureAdminExtras() {
+    if (siteAdminAllowed !== true) return;
     if (!document.getElementById('admin-panel')) return;
     if (location.pathname !== '/admin/site_settings') {
       // The server tab can be used on every admin page.

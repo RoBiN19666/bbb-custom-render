@@ -1,11 +1,18 @@
 (() => {
-  const BBB = 'https://big.zsfond.ru';
+  if (window.__bbbVideoButtonLoaded) return;
+  window.__bbbVideoButtonLoaded = true;
+
+  const VIDEO_BASE = '/presentation';
   const CLASS = 'bbb-mp4-fixed';
   const STATUS_CLASS = 'bbb-poll-status';
   const STATUS_BASE = '/bbb-custom-status';
   const API_BASE = '/bbb-custom-api';
   const ID_RE = /[a-f0-9]{40,}-\d{10,}/gi;
   let lastQueueSample = null;
+
+  function videoUrl(recordingId) {
+    return `${VIDEO_BASE}/${encodeURIComponent(recordingId)}/video.mp4`;
+  }
 
   // Удаляем старые кнопки и наблюдатели
   for (const name of [
@@ -116,44 +123,44 @@
     return null;
   }
 
-  // Способ 2: перехватываем результат штатной кнопки Copy
+  // Способ 2: штатная кнопка Copy (EN/RU).  Не подменяем fetch/XHR:
+  // только на время клика сохраняем копируемый текст и делегируем
+  // настоящему clipboard.writeText.
   function fromCopyButton(row) {
-    const copy = row.querySelector(
-      'button[title="Copy Recording Url(s)"]'
-    );
+    const copy = [...row.querySelectorAll('button')].find(button => {
+      const label = `${button.title || ''} ${button.getAttribute('aria-label') || ''}`;
+      return /copy recording|скопировать.*запис/i.test(label);
+    });
 
     if (!copy) return Promise.resolve(null);
 
     return new Promise(resolve => {
       let finished = false;
-      const restores = [];
       let timer;
+      let wrapped = false;
+      let hadOwnWriteText = false;
+      let originalWriteText = null;
+      const clip = navigator.clipboard;
 
       const finish = (id, source) => {
         if (finished) return;
         finished = true;
-
         clearTimeout(timer);
-
-        for (const restore of restores.reverse()) {
+        document.removeEventListener('copy', onCopy, true);
+        if (wrapped && clip) {
           try {
-            restore();
+            if (hadOwnWriteText) clip.writeText = originalWriteText;
+            else delete clip.writeText;
           } catch (error) {
             console.warn(error);
           }
         }
-
-        document.removeEventListener('copy', copyEvent, true);
-
         if (id) console.log(`✅ ID из ${source}:`, id);
         resolve(id || null);
       };
 
       const capture = (text, source) => {
         const ids = idsFrom(text);
-
-        console.log(`📋 ${source}:`, text);
-
         if (ids.length === 1) {
           finish(ids[0], source);
         } else if (ids.length > 1) {
@@ -161,9 +168,8 @@
         }
       };
 
-      const copyEvent = () => {
+      const onCopy = () => {
         const active = document.activeElement;
-
         if (active && /^(TEXTAREA|INPUT)$/.test(active.tagName)) {
           capture(active.value, 'copy event');
         } else {
@@ -171,87 +177,35 @@
         }
       };
 
-      // Перехват clipboard.writeText
-      const clip = navigator.clipboard;
-
       if (clip && typeof clip.writeText === 'function') {
         try {
-          const original = Object.getOwnPropertyDescriptor(
-            clip, 'writeText'
-          );
-
-          Object.defineProperty(clip, 'writeText', {
-            configurable: true,
-            value(text) {
-              capture(text, 'clipboard.writeText');
-              return Promise.resolve();
-            }
-          });
-
-          restores.push(() => {
-            if (original) {
-              Object.defineProperty(clip, 'writeText', original);
-            } else {
-              delete clip.writeText;
-            }
-          });
+          hadOwnWriteText = Object.prototype.hasOwnProperty.call(clip, 'writeText');
+          originalWriteText = clip.writeText;
+          clip.writeText = function(text) {
+            capture(text, 'clipboard.writeText');
+            return originalWriteText.call(this, text);
+          };
+          wrapped = true;
         } catch (error) {
           console.warn('Clipboard недоступен:', error);
         }
       }
 
-      // Перехват ответа XHR
-      const originalOpen = XMLHttpRequest.prototype.open;
+      document.addEventListener('copy', onCopy, true);
 
-      XMLHttpRequest.prototype.open = function(method, url, ...args) {
-        if (/recording_url/i.test(String(url))) {
-          this.addEventListener('load', () => {
-            try {
-              capture(this.responseText, 'XHR recording_url');
-            } catch (error) {
-              console.warn(error);
-            }
-          }, { once: true });
-        }
-
-        return originalOpen.call(this, method, url, ...args);
+      const inspectPopover = () => {
+        const found = new Set();
+        document.querySelectorAll(
+          '[role="menu"], .popover, .dropdown-menu, [data-popper-placement]'
+        ).forEach(element => {
+          idsFrom(element.outerHTML).forEach(id => found.add(id));
+        });
+        if (found.size === 1) finish([...found][0], 'popover');
       };
 
-      restores.push(() => {
-        XMLHttpRequest.prototype.open = originalOpen;
-      });
-
-      // Перехват ответа fetch
-      const originalFetch = window.fetch;
-
-      if (typeof originalFetch === 'function') {
-        window.fetch = function(...args) {
-          const response = originalFetch.apply(this, args);
-          const url = String(args[0]?.url ?? args[0] ?? '');
-
-          if (/recording_url/i.test(url)) {
-            Promise.resolve(response)
-              .then(r => r.clone().text())
-              .then(text => capture(text, 'fetch recording_url'))
-              .catch(error => console.warn(error));
-          }
-
-          return response;
-        };
-
-        restores.push(() => {
-          window.fetch = originalFetch;
-        });
-      }
-
-      document.addEventListener('copy', copyEvent, true);
-
-      timer = setTimeout(
-        () => finish(null, 'timeout'),
-        7000
-      );
-
-      console.log('📋 Нажимаем штатную кнопку Copy...');
+      timer = setTimeout(() => finish(null, 'timeout'), 2500);
+      setTimeout(inspectPopover, 150);
+      setTimeout(inspectPopover, 600);
 
       try {
         copy.click();
@@ -264,25 +218,21 @@
 
   // --- НОВАЯ ФУНКЦИЯ ПРОВЕРКИ ГОТОВНОСТИ ВИДЕО ---
   async function checkVideoExists(recordingId) {
-    try {
-      const response = await fetch(`${BBB}/playback/video/${recordingId}/video.mp4`, { method: 'HEAD' });
-      return response.ok;
-    } catch (e) {
-      return false;
-    }
+    const response = await fetch(videoUrl(recordingId), {
+      method: 'HEAD',
+      cache: 'no-store'
+    });
+    return response.ok;
   }
 
   async function getRecordingStatus(recordingId) {
-    try {
-      const response = await fetch(
-        `${STATUS_BASE}/${encodeURIComponent(recordingId)}.json?t=${Date.now()}`,
-        { cache: 'no-store' }
-      );
-      if (!response.ok) return null;
-      return await response.json();
-    } catch (error) {
-      return null;
-    }
+    const response = await fetch(
+      `${STATUS_BASE}/${encodeURIComponent(recordingId)}.json?t=${Date.now()}`,
+      { cache: 'no-store' }
+    );
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await response.json();
   }
 
   function escapeHtml(value) {
@@ -326,6 +276,7 @@
     statusEl.style.minWidth = '0';
     statusEl.style.width = '105px';
     statusEl.style.maxWidth = '105px';
+    statusEl.setAttribute('aria-live', 'polite');
 
     if (state === 'done') {
       statusEl.style.display = 'none';
@@ -351,7 +302,7 @@
         : ' progress-bar-striped progress-bar-animated';
       statusEl.innerHTML =
         `<div class="small text-muted" style="line-height:1.1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(label)}</div>` +
-        `<div class="progress" style="height:5px;margin-top:3px;"><div class="progress-bar${striped}" style="width:${width};"></div></div>`;
+        `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${knownPercent ? Math.round(Math.max(0, Math.min(100, percent))) : 0}" style="height:5px;margin-top:3px;"><div class="progress-bar${striped}" style="width:${width};"></div></div>`;
       return;
     }
 
@@ -369,12 +320,18 @@
     const state = status?.state;
 
     if (!status) {
+      delete button.dataset.finalState;
       button.disabled = false;
       button.removeAttribute('aria-disabled');
       delete button.dataset.tooltip;
       button.textContent = '⬇ Скачать MP4';
       renderStatus(statusEl, null);
       return;
+    }
+    if (['done', 'failed', 'skipped', 'not_ready'].includes(state)) {
+      button.dataset.finalState = '1';
+    } else {
+      delete button.dataset.finalState;
     }
 
     if (['queued', 'source', 'render', 'encoding'].includes(state)) {
@@ -395,6 +352,18 @@
       delete button.dataset.tooltip;
       button.textContent = 'Пропущено';
       button.title = status.message || 'Пропущено';
+    } else if (state === 'not_ready') {
+      button.disabled = false;
+      button.setAttribute('aria-disabled', 'true');
+      delete button.dataset.tooltip;
+      button.textContent = 'Видео не готово';
+      button.title = status.message || 'Задача рендера не найдена';
+    } else if (state === 'error') {
+      button.disabled = false;
+      button.removeAttribute('aria-disabled');
+      delete button.dataset.tooltip;
+      button.textContent = '⚠ Статус недоступен';
+      button.title = status.message || 'Не удалось получить статус';
     } else {
       button.disabled = false;
       button.removeAttribute('aria-disabled');
@@ -428,6 +397,8 @@
   }
 
   async function refreshRow(row, button, statusEl) {
+    if (!button || button.dataset.busy === '1' ||
+        button.dataset.refreshing === '1') return;
     let id = button?.dataset.recordingId;
 
     if (!id) {
@@ -437,24 +408,48 @@
 
     if (!id) return;
 
-    let status = await getRecordingStatus(id);
+    button.dataset.refreshing = '1';
+    try {
+      let status;
+      try {
+        status = await getRecordingStatus(id);
+      } catch (error) {
+        applyButtonState(button, statusEl, {
+          state: 'error',
+          stage: 'Статус недоступен',
+          message: error.message || ''
+        });
+        return;
+      }
 
-    if (!status) {
-      const ready = await checkVideoExists(id);
-      status = {
-        state: ready ? 'done' : 'queued',
-        percent: ready ? 100 : 0,
-        stage: ready ? 'Готово' : 'Видео в обработке',
-        message: ''
-      };
+      if (!status) {
+        let ready;
+        try {
+          ready = await checkVideoExists(id);
+        } catch (error) {
+          applyButtonState(button, statusEl, {
+            state: 'error',
+            stage: 'Видео недоступно',
+            message: error.message || ''
+          });
+          return;
+        }
+        // A missing status file with no video is not a queued job.  Do not
+        // fake a spinner for a recording that was never scheduled.
+        status = ready
+          ? { state: 'done', percent: 100, stage: 'Готово', message: '' }
+          : { state: 'not_ready', percent: 0, stage: 'Видео не готово', message: '' };
+      }
+
+      applyButtonState(button, statusEl, status);
+    } finally {
+      delete button.dataset.refreshing;
     }
-
-    if (button.dataset.busy === '1') return;
-    applyButtonState(button, statusEl, status);
   }
 
   function refreshAllRows() {
     document.querySelectorAll(`.${CLASS}`).forEach(button => {
+      if (button.dataset.finalState === '1') return;
       const row = button.closest('tr');
       const statusEl = row?.querySelector(`.${STATUS_CLASS}`);
       if (row) refreshRow(row, button, statusEl);
@@ -622,8 +617,18 @@
 
           // --- ПРОВЕРКА ГОТОВНОСТИ ВИДЕО ---
           button.textContent = '⏳ Проверяю видео...';
-          const videoUrl = `${BBB}/playback/video/${id}/video.mp4`;
-          const status = await getRecordingStatus(id);
+          const downloadUrl = videoUrl(id);
+          let status;
+          try {
+            status = await getRecordingStatus(id);
+          } catch (error) {
+            applyButtonState(button, statusEl, {
+              state: 'error',
+              stage: 'Статус недоступен',
+              message: error.message || ''
+            });
+            return;
+          }
           if (status && status.state === 'failed') {
             if (await requestRetry(id)) {
               applyButtonState(button, statusEl, {
@@ -639,25 +644,35 @@
             applyButtonState(button, statusEl, status);
             return;
           }
-          const isReady = await checkVideoExists(id);
+          let isReady;
+          try {
+            isReady = await checkVideoExists(id);
+          } catch (error) {
+            applyButtonState(button, statusEl, {
+              state: 'error',
+              stage: 'Видео недоступно',
+              message: error.message || ''
+            });
+            return;
+          }
 
           if (!isReady) {
-            console.warn('❌ Видео еще не готово:', videoUrl);
+            console.warn('❌ Видео еще не готово:', downloadUrl);
             applyButtonState(button, statusEl, {
-              state: 'queued',
+              state: 'not_ready',
               percent: 0,
-              stage: 'Видео в обработке',
-              message: 'Попробуйте позже'
+              stage: 'Видео не готово',
+              message: 'Задача рендера не найдена'
             });
             return; // Прерываем выполнение, если видео нет
           }
           // ----------------------------------
 
           console.log('🆔 ID:', id);
-          console.log('🔗 ТОЧНАЯ ССЫЛКА:', videoUrl);
+          console.log('🔗 ТОЧНАЯ ССЫЛКА:', downloadUrl);
 
           const a = document.createElement('a');
-          a.href = videoUrl;
+          a.href = downloadUrl;
           a.download = `BBB_${id}.mp4`;
           a.target = '_blank';
           a.rel = 'noopener noreferrer';
@@ -681,6 +696,7 @@
 
       presentation.insertAdjacentElement('afterend', button);
       button.insertAdjacentElement('afterend', statusEl);
+      presentation.closest('td')?.classList.add('bbb-mp4-cell');
       refreshRow(row, button, statusEl);
     });
   }
@@ -689,9 +705,16 @@
     installButtons();
     refreshQueueSummary();
     window.bbbStatusTimer = setInterval(() => {
+      if (document.hidden) return;
       refreshAllRows();
       refreshQueueSummary();
     }, 7000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        refreshAllRows();
+        refreshQueueSummary();
+      }
+    });
 
     const observer = new MutationObserver(() => {
       installButtons();
