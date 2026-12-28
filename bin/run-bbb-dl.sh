@@ -111,11 +111,11 @@ for RECORDING_DIR in "$PUBLISHED_DIR"/*/; do
         timeout --kill-after=30s "$GUARD_TIMEOUT" \
             python3 "$ACTIVITY_GUARD" "$RECORDING_ID"
         guard_rc=$?
-        if [ "$guard_rc" -eq 2 ] || [ "$guard_rc" -eq 3 ]; then
+        if [ "$guard_rc" -eq 3 ]; then
             mkdir -p "$CUSTOM_STATE_DIR"
             touch "$CUSTOM_STATE_DIR/$RECORDING_ID.skipped-idle"
             write_status "$RECORDING_ID" "skipped" 0 "Пропущено" "Нет активности"
-            echo "Запись без активности или с очень большим простоем, рендер пропущен: $RECORDING_ID"
+            echo "Запись без активности, рендер пропущен: $RECORDING_ID"
             continue
         fi
     fi
