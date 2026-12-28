@@ -456,7 +456,7 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         else:
             participants_h = CONTENT_H - render_polls.POLL_PANEL_HEIGHT - pilot.GAP
     else:
-        participants_h = 500 if show_chat else CONTENT_H
+        participants_h = 470 if show_chat else CONTENT_H
     draw.rounded_rectangle(
         [SIDEBAR_X, participants_y, SIDEBAR_X + SIDEBAR_W, participants_y + participants_h],
         radius=26, fill=PANEL, outline="#1f2937", width=2,
