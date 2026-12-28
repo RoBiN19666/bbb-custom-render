@@ -204,10 +204,10 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
             [x0, y0, x1, y1], radius=18, outline=border,
             width=5 if speaking else 2,
         )
-        draw.text(
-            (x0 + 10, y1 - bar_h + 7),
-            pilot.fit_text(draw, p["name"], fonts["tile_name"], width_i - 20),
-            font=fonts["tile_name"], fill=TEXT,
+        pilot.draw_name_line(
+            draw, p, fonts["tile_name"], fonts["tile_badge"],
+            x0, x1, y1 - bar_h / 2,
+            left_pad=10, right_pad=10, tile_width=width_i,
         )
     else:
         fill = ACCENT_SOFT if speaking else PANEL_2
@@ -221,10 +221,10 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
         draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=p["color"])
         init_font = pilot.font(max(22, int(radius * 0.72)), bold=True)
         draw.text((cx, cy), p["initials"], font=init_font, fill="#0b1220", anchor="mm")
-        draw.text(
-            (cx, y0 + (y1 - y0) * 0.80),
-            pilot.fit_text(draw, p["name"], fonts["tile_name"], x1 - x0 - 16),
-            font=fonts["tile_name"], fill=TEXT, anchor="mm",
+        pilot.draw_name_line(
+            draw, p, fonts["tile_name"], fonts["tile_badge"],
+            x0, x1, y1 - 18,
+            left_pad=10, right_pad=10, tile_width=x1 - x0,
         )
 
 
@@ -562,6 +562,7 @@ def main():
         "section": pilot.font(24, bold=True),
         "screen_name": pilot.font(18),
         "tile_name": pilot.font(17, bold=True),
+        "tile_badge": pilot.font(14, bold=True),
         "chat_empty": pilot.font(20),
         "chat_sender": pilot.font(18, bold=True),
         "chat_time": pilot.font(14),

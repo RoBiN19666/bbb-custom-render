@@ -164,5 +164,34 @@ class ModelIntegrationTests(unittest.TestCase):
         )
 
 
+class _MeasureDraw:
+    def textlength(self, text, font=None):
+        return len(text) * 12
+
+
+class LabelLayoutTests(unittest.TestCase):
+    def test_moderator_label_uses_full_text_or_short_marker(self):
+        draw = _MeasureDraw()
+        moderator = {"role": "MODERATOR"}
+
+        self.assertEqual(
+            render_pilot.moderator_label(draw, moderator, None, 372, 400),
+            ("Модератор", 128),
+        )
+        self.assertEqual(
+            render_pilot.moderator_label(draw, moderator, None, 162, 190),
+            ("М", 32),
+        )
+        self.assertEqual(
+            render_pilot.moderator_label(draw, moderator, None, 212, 240),
+            ("М", 32),
+        )
+        self.assertIsNone(
+            render_pilot.moderator_label(
+                draw, {"role": "VIEWER"}, None, 372, 400,
+            )
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

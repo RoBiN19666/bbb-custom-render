@@ -54,6 +54,15 @@ ACCENT_SOFT = "#14532d"
 # for a couple of seconds while writing or thinking.
 SPEAKING_HOLD_SECONDS = 10.0
 
+# Moderator role label is drawn on the participant-name line at the bottom.
+# When the tile is too small, only the letter is shown.
+MODERATOR_FULL_LABEL = "Модератор"
+MODERATOR_SHORT_LABEL = "М"
+MODERATOR_FULL_MIN_TILE_WIDTH = 230
+MODERATOR_FULL_MIN_NAME_WIDTH = 80
+BADGE_PAD_X = 10
+BADGE_PAD_Y = 5
+
 PALETTE = [
     "#60a5fa", "#f472b6", "#34d399", "#fbbf24", "#a78bfa",
     "#f87171", "#22d3ee", "#fb923c", "#818cf8", "#4ade80",
@@ -605,7 +614,7 @@ def draw_badge(draw, text, x, y, font, color, align="left"):
     bbox = draw.textbbox((0, 0), text, font=font)
     text_width = bbox[2] - bbox[0]
     text_height = bbox[3] - bbox[1]
-    pad_x, pad_y = 10, 5
+    pad_x, pad_y = BADGE_PAD_X, BADGE_PAD_Y
     if align == "right":
         x -= text_width + pad_x * 2
     draw.rounded_rectangle(
@@ -616,6 +625,59 @@ def draw_badge(draw, text, x, y, font, color, align="left"):
         (x + pad_x - bbox[0], y + pad_y - bbox[1]),
         text, font=font, fill=color,
     )
+
+
+def moderator_label(draw, participant, badge_font, line_width, tile_width):
+    """Return moderator badge text and its pill width for this tile."""
+
+    if str(participant.get("role", "")).upper() != "MODERATOR":
+        return None
+    full_width = (
+        draw.textlength(MODERATOR_FULL_LABEL, font=badge_font)
+        + BADGE_PAD_X * 2
+    )
+    short_width = (
+        draw.textlength(MODERATOR_SHORT_LABEL, font=badge_font)
+        + BADGE_PAD_X * 2
+    )
+    use_full = (
+        tile_width >= MODERATOR_FULL_MIN_TILE_WIDTH
+        and line_width - full_width - 10 >= MODERATOR_FULL_MIN_NAME_WIDTH
+    )
+    if use_full:
+        return MODERATOR_FULL_LABEL, full_width
+    return MODERATOR_SHORT_LABEL, short_width
+
+
+def draw_name_line(draw, participant, name_font, badge_font, x0, x1, center_y,
+                   left_pad=16, right_pad=12, tile_width=None):
+    """Draw a participant name with an optional moderator badge on the right."""
+
+    line_left = x0 + left_pad
+    line_right = x1 - right_pad
+    line_width = max(0.0, line_right - line_left)
+    if tile_width is None:
+        tile_width = x1 - x0
+    label = moderator_label(
+        draw, participant, badge_font, line_width, tile_width,
+    )
+    label_text = None
+    name_width = line_width
+    if label:
+        label_text, label_width = label
+        name_width = max(0.0, line_width - label_width - 10)
+    draw.text(
+        (line_left, center_y),
+        fit_text(draw, participant["name"], name_font, name_width),
+        font=name_font, fill=TEXT, anchor="lm",
+    )
+    if label_text:
+        bbox = draw.textbbox((0, 0), label_text, font=badge_font)
+        badge_height = bbox[3] - bbox[1] + BADGE_PAD_Y * 2
+        draw_badge(
+            draw, label_text, line_right, center_y - badge_height / 2,
+            badge_font, TEXT, align="right",
+        )
 
 
 def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=False):
@@ -679,13 +741,10 @@ def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=F
         max(16, min(28, int(tile_h * 0.095))), bold=True,
     )
     badge_font = font(max(12, min(18, int(min(tile_w, tile_h) * 0.05))), bold=True)
-    draw.text(
-        (x0 + 16, y1 - bar_h / 2),
-        fit_text(draw, p["name"], name_font, tile_w - 32),
-        font=name_font, fill=TEXT, anchor="lm",
+    draw_name_line(
+        draw, p, name_font, badge_font, x0, x1, y1 - bar_h / 2,
+        left_pad=16, right_pad=12, tile_width=tile_w,
     )
-    if p["role"] == "MODERATOR":
-        draw_badge(draw, "Модератор", x0 + 12, y0 + 12, badge_font, TEXT)
     if speaking:
         draw_badge(draw, "● Говорит", x1 - 12, y0 + 12, badge_font, ACCENT, align="right")
     elif item["cam_count"] > 1:
@@ -717,14 +776,12 @@ def draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking):
     draw.text((cx, cy), p["initials"], font=init_font, fill="#0b1220", anchor="mm")
 
     name_font = font(max(24, min(40, int(tile_h * 0.075))), bold=True)
-    draw.text(
-        (cx, y0 + tile_h * 0.68),
-        fit_text(draw, p["name"], name_font, tile_w - 36),
-        font=name_font, fill=TEXT, anchor="mm",
-    )
     badge_font = font(max(13, min(18, int(min(tile_w, tile_h) * 0.05))), bold=True)
-    if p["role"] == "MODERATOR":
-        draw_badge(draw, "Модератор", x0 + 12, y0 + 12, badge_font, TEXT)
+    name_line_y = y1 - max(22, min(42, tile_h * 0.09))
+    draw_name_line(
+        draw, p, name_font, badge_font, x0, x1, name_line_y,
+        left_pad=16, right_pad=12, tile_width=tile_w,
+    )
     if speaking:
         draw_badge(draw, "● Говорит", x1 - 12, y0 + 12, badge_font, ACCENT, align="right")
 
