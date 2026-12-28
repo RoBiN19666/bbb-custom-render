@@ -54,12 +54,18 @@ ACCENT_SOFT = "#14532d"
 # for a couple of seconds while writing or thinking.
 SPEAKING_HOLD_SECONDS = 10.0
 
-# Moderator role label is drawn on the participant-name line at the bottom.
-# When the tile is too small, only the letter is shown.
+# Moderator and presenter role markers share the top-left corner. Small
+# tiles use a single-letter marker; a large tile can show the full word.
 MODERATOR_FULL_LABEL = "Модератор"
 MODERATOR_SHORT_LABEL = "М"
-MODERATOR_FULL_MIN_TILE_WIDTH = 230
-MODERATOR_FULL_MIN_NAME_WIDTH = 80
+PRESENTER_FULL_LABEL = "Ведущий"
+PRESENTER_SHORT_LABEL = "В"
+MODERATOR_COLOR = "#fbbf24"
+PRESENTER_COLOR = "#c084fc"
+MODERATOR_CHAT_BG = "#2a2111"
+PRESENTER_CHAT_BG = "#241c3a"
+ROLE_BADGE_LARGE_MIN_TILE = 320
+ROLE_BADGE_GAP = 8
 BADGE_PAD_X = 10
 BADGE_PAD_Y = 5
 
@@ -329,6 +335,104 @@ def _build_roles_and_webcam_setting(events, timeline):
     return roles, settings
 
 
+def _build_role_timelines(events, timeline, user_map):
+    """Role changes in published seconds, keyed by participant."""
+
+    timelines = defaultdict(list)
+    for event in events:
+        event_name = event.attrib.get("eventname")
+        role = None
+        if event_name == "ParticipantJoinEvent":
+            user_id = event.findtext("userId")
+            role = (event.findtext("role") or "").strip().upper() or None
+        elif event_name == "ParticipantStatusChangeEvent":
+            if (event.findtext("status") or "").strip().lower() != "role":
+                continue
+            user_id = event.findtext("userId")
+            role = (event.findtext("value") or "").strip().upper() or None
+        else:
+            continue
+        if not user_id or role not in ("MODERATOR", "VIEWER"):
+            continue
+        time_value = timeline.map_event_time(event)
+        participant = user_map.get(user_id)
+        if time_value is None or participant is None:
+            continue
+        timelines[participant["key"]].append((time_value, role))
+    result = {}
+    for key, values in timelines.items():
+        values.sort(key=lambda item: item[0])
+        deduped = []
+        for time_value, role in values:
+            if deduped and deduped[-1][1] == role:
+                continue
+            deduped.append((time_value, role))
+        result[key] = deduped
+    return result
+
+
+def _build_presenter_intervals(events, timeline, user_map, duration):
+    """Intervals of BBB presenter assignments, keyed by participant."""
+
+    changes = []
+    for event in events:
+        event_name = event.attrib.get("eventname")
+        if event_name == "AssignPresenterEvent":
+            user_id = (
+                event.findtext("userid") or event.findtext("userId") or ""
+            ).strip() or None
+        elif event_name == "SetPresenterInPodEvent":
+            pod = (event.findtext("podId") or "").strip()
+            if pod and pod != "DEFAULT_PRESENTATION_POD":
+                continue
+            user_id = (event.findtext("nextPresenterId") or "").strip() or None
+        else:
+            continue
+        time_value = timeline.map_event_time(event)
+        if time_value is None:
+            continue
+        changes.append((time_value, user_id))
+    changes.sort(key=lambda item: item[0])
+
+    intervals = defaultdict(list)
+    current_key = None
+    start = None
+    for time_value, user_id in changes:
+        participant = user_map.get(user_id) if user_id else None
+        key = participant["key"] if participant else None
+        if key == current_key:
+            continue
+        if current_key is not None and start is not None and time_value > start:
+            intervals[current_key].append((start, min(duration, time_value)))
+        current_key = key
+        start = time_value
+    if current_key is not None and start is not None and duration > start:
+        intervals[current_key].append((start, duration))
+    return dict(intervals)
+
+
+def participant_role_at(participant, t):
+    events = participant.get("role_events") or []
+    if not events:
+        return (participant.get("role") or "VIEWER").upper()
+    times = [event[0] for event in events]
+    index = bisect.bisect_right(times, t) - 1
+    if index < 0:
+        return (participant.get("role") or "VIEWER").upper()
+    return events[index][1]
+
+
+def is_moderator_at(participant, t):
+    return participant_role_at(participant, t) == "MODERATOR"
+
+
+def is_presenter_at(participant, t):
+    return any(
+        start <= t < end
+        for start, end in participant.get("presenter_intervals", [])
+    )
+
+
 def _camera_visible_intervals(start_ms, end_ms, user_id, roles, settings, timeline):
     role_events = roles.get(user_id, [])
     role_changes = [
@@ -479,6 +583,14 @@ def load_model(events_path, raw_dir, chat_xml=None):
     timeline = RecordingTimeline(events)
 
     participants, joins, user_map = _build_participants(events, timeline)
+    role_timelines = _build_role_timelines(events, timeline, user_map)
+    presenter_intervals = _build_presenter_intervals(
+        events, timeline, user_map, timeline.duration_seconds,
+    )
+    for key, participant in participants.items():
+        participant["role_events"] = role_timelines.get(key, [])
+        participant["presenter_intervals"] = presenter_intervals.get(key, [])
+
     chats = render_chat.load_chats(events, timeline, chat_xml=chat_xml)
     participants_by_name = {}
     for participant in participants.values():
@@ -491,8 +603,16 @@ def load_model(events_path, raw_dir, chat_xml=None):
         if participant is not None:
             chat["sender"] = participant["name"]
             chat["sender_color"] = participant["color"]
+            chat["sender_moderator"] = is_moderator_at(
+                participant, chat["time"],
+            )
+            chat["sender_presenter"] = is_presenter_at(
+                participant, chat["time"],
+            )
         else:
             chat["sender_color"] = color_for(chat.get("sender") or "")
+            chat["sender_moderator"] = False
+            chat["sender_presenter"] = False
 
     talking = _build_talking(events, timeline)
     _build_speaking_display(
@@ -627,66 +747,91 @@ def draw_badge(draw, text, x, y, font, color, align="left"):
     )
 
 
-def moderator_label(draw, participant, badge_font, line_width, tile_width):
-    """Return moderator badge text and its pill width for this tile."""
-
-    if str(participant.get("role", "")).upper() != "MODERATOR":
-        return None
-    full_width = (
-        draw.textlength(MODERATOR_FULL_LABEL, font=badge_font)
-        + BADGE_PAD_X * 2
-    )
-    short_width = (
-        draw.textlength(MODERATOR_SHORT_LABEL, font=badge_font)
-        + BADGE_PAD_X * 2
-    )
-    use_full = (
-        tile_width >= MODERATOR_FULL_MIN_TILE_WIDTH
-        and line_width - full_width - 10 >= MODERATOR_FULL_MIN_NAME_WIDTH
-    )
-    if use_full:
-        return MODERATOR_FULL_LABEL, full_width
-    return MODERATOR_SHORT_LABEL, short_width
+def tile_is_large(tile_width, tile_height, spotlight=False):
+    return spotlight or min(tile_width, tile_height) >= ROLE_BADGE_LARGE_MIN_TILE
 
 
-def draw_name_line(draw, participant, name_font, badge_font, x0, x1, center_y,
-                   left_pad=16, right_pad=12, tile_width=None,
-                   include_role=True):
-    """Draw a participant name with an optional moderator badge on the right."""
+def role_badge_specs(moderator, presenter, large):
+    specs = []
+    if moderator:
+        specs.append((
+            MODERATOR_FULL_LABEL if large else MODERATOR_SHORT_LABEL,
+            MODERATOR_COLOR,
+        ))
+    if presenter:
+        specs.append((
+            PRESENTER_FULL_LABEL if large else PRESENTER_SHORT_LABEL,
+            PRESENTER_COLOR,
+        ))
+    return specs
+
+
+def draw_role_badges(draw, moderator, presenter, x, y, badge_font, large):
+    cursor = x
+    for label, color in role_badge_specs(moderator, presenter, large):
+        draw_badge(draw, label, cursor, y, badge_font, color)
+        bbox = draw.textbbox((0, 0), label, font=badge_font)
+        cursor += bbox[2] - bbox[0] + BADGE_PAD_X * 2 + ROLE_BADGE_GAP
+    return cursor
+
+
+def chat_block_style(chat):
+    if chat.get("sender_presenter"):
+        return PRESENTER_CHAT_BG, PRESENTER_COLOR, 2
+    if chat.get("sender_moderator"):
+        return MODERATOR_CHAT_BG, MODERATOR_COLOR, 2
+    return PANEL_2, "#263244", 1
+
+
+def chat_role_badge_specs(chat):
+    specs = []
+    if chat.get("sender_moderator"):
+        specs.append((MODERATOR_SHORT_LABEL, MODERATOR_COLOR))
+    if chat.get("sender_presenter"):
+        specs.append((PRESENTER_SHORT_LABEL, PRESENTER_COLOR))
+    return specs
+
+
+def draw_chat_sender(draw, chat, name_font, badge_font, x, y,
+                     max_width, badge_y):
+    badges = chat_role_badge_specs(chat)
+    badge_widths = []
+    for label, _color in badges:
+        bbox = draw.textbbox((0, 0), label, font=badge_font)
+        badge_widths.append(
+            bbox[2] - bbox[0] + BADGE_PAD_X * 2 + ROLE_BADGE_GAP
+        )
+    name_width = max(0.0, max_width - sum(badge_widths))
+    name = fit_text(draw, chat["sender"], name_font, name_width)
+    draw.text((x, y), name, font=name_font, fill=chat["sender_color"])
+    cursor = x + draw.textlength(name, font=name_font)
+    for (label, color), _width in zip(badges, badge_widths):
+        cursor += ROLE_BADGE_GAP
+        draw_badge(draw, label, cursor, badge_y, badge_font, color)
+        cursor += draw.textlength(label, font=badge_font) + BADGE_PAD_X * 2
+
+
+def draw_name_line(draw, participant, name_font, x0, x1, center_y,
+                   left_pad=16, right_pad=12):
+    """Draw a participant name on the lower label line."""
 
     line_left = x0 + left_pad
     line_right = x1 - right_pad
     line_width = max(0.0, line_right - line_left)
-    if tile_width is None:
-        tile_width = x1 - x0
-    label = (
-        moderator_label(draw, participant, badge_font, line_width, tile_width)
-        if include_role else None
-    )
-    label_text = None
-    name_width = line_width
-    if label:
-        label_text, label_width = label
-        name_width = max(0.0, line_width - label_width - 10)
     draw.text(
         (line_left, center_y),
-        fit_text(draw, participant["name"], name_font, name_width),
+        fit_text(draw, participant["name"], name_font, line_width),
         font=name_font, fill=TEXT, anchor="lm",
     )
-    if label_text:
-        bbox = draw.textbbox((0, 0), label_text, font=badge_font)
-        badge_height = bbox[3] - bbox[1] + BADGE_PAD_Y * 2
-        draw_badge(
-            draw, label_text, line_right, center_y - badge_height / 2,
-            badge_font, TEXT, align="right",
-        )
 
 
-def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=False):
+def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking,
+                     spotlight=False, moderator=False, presenter=False):
     tile_w, tile_h = x1 - x0, y1 - y0
     radius = 26 if spotlight else 20
     bar_h = 72 if spotlight else 48
     border = ACCENT if speaking else PANEL_3
+    large = tile_is_large(tile_w, tile_h, spotlight)
 
     draw.rounded_rectangle(
         [x0, y0, x1, y1], radius=radius, fill="#0f172a",
@@ -744,13 +889,13 @@ def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=F
     )
     badge_font = font(max(12, min(18, int(min(tile_w, tile_h) * 0.05))), bold=True)
     draw_name_line(
-        draw, p, name_font, badge_font, x0, x1, y1 - bar_h / 2,
-        left_pad=16, right_pad=12, tile_width=tile_w,
-        include_role=not spotlight,
+        draw, p, name_font, x0, x1, y1 - bar_h / 2,
+        left_pad=16, right_pad=12,
     )
-    if spotlight and str(p.get("role", "")).upper() == "MODERATOR":
-        draw_badge(draw, MODERATOR_FULL_LABEL, x0 + 12, y0 + 12, badge_font, TEXT)
-    if speaking:
+    draw_role_badges(
+        draw, moderator, presenter, x0 + 12, y0 + 12, badge_font, large,
+    )
+    if speaking and large:
         draw_badge(draw, "● Говорит", x1 - 12, y0 + 12, badge_font, ACCENT, align="right")
     elif item["cam_count"] > 1:
         draw_badge(
@@ -764,10 +909,12 @@ def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=F
     )
 
 
-def draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking):
+def draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking,
+                     moderator=False, presenter=False, spotlight=False):
     tile_w, tile_h = x1 - x0, y1 - y0
     border = ACCENT if speaking else PANEL_3
     fill = ACCENT_SOFT if speaking else PANEL_2
+    large = tile_is_large(tile_w, tile_h, spotlight)
     draw.rounded_rectangle(
         [x0, y0, x1, y1], radius=20, fill=fill,
         outline=border, width=7 if speaking else 3,
@@ -784,10 +931,13 @@ def draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking):
     badge_font = font(max(13, min(18, int(min(tile_w, tile_h) * 0.05))), bold=True)
     name_line_y = y1 - max(22, min(42, tile_h * 0.09))
     draw_name_line(
-        draw, p, name_font, badge_font, x0, x1, name_line_y,
-        left_pad=16, right_pad=12, tile_width=tile_w,
+        draw, p, name_font, x0, x1, name_line_y,
+        left_pad=16, right_pad=12,
     )
-    if speaking:
+    draw_role_badges(
+        draw, moderator, presenter, x0 + 12, y0 + 12, badge_font, large,
+    )
+    if speaking and large:
         draw_badge(draw, "● Говорит", x1 - 12, y0 + 12, badge_font, ACCENT, align="right")
 
 
@@ -810,10 +960,18 @@ def draw_gallery_item(image, draw, item, model, t, x0, y0, x1, y1, spotlight=Fal
         return
     p = item["participant"]
     speaking = is_talking(model, p, t)
+    moderator = is_moderator_at(p, t)
+    presenter = is_presenter_at(p, t)
     if item["kind"] == "webcam":
-        draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=spotlight)
+        draw_webcam_tile(
+            image, draw, item, p, x0, y0, x1, y1, speaking,
+            spotlight=spotlight, moderator=moderator, presenter=presenter,
+        )
     else:
-        draw_avatar_tile(draw, p, x0, y0, x1, y1, speaking)
+        draw_avatar_tile(
+            draw, p, x0, y0, x1, y1, speaking,
+            moderator=moderator, presenter=presenter, spotlight=spotlight,
+        )
 
 
 def render_frame(model, t, frame_path, fonts, elapsed=None):
@@ -1049,17 +1207,18 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
             blocks.reverse()
             y = sy + 78
             for chat, lines, height in blocks:
+                fill, outline, outline_width = chat_block_style(chat)
                 draw.rounded_rectangle(
                     [sx + 24, y, sx + sw - 24, y + height],
-                    radius=16, fill=PANEL_2, outline="#263244", width=1,
+                    radius=16, fill=fill, outline=outline,
+                    width=outline_width,
                 )
                 timestamp = dt.datetime.fromtimestamp((model["t0"] / 1000.0) + chat["time"]).strftime("%H:%M")
                 timestamp_w = draw.textlength(timestamp, font=fonts["chat_time"])
                 sender_w = max(40, sw - 92 - timestamp_w)
-                draw.text(
-                    (sx + 42, y + 12),
-                    fit_text(draw, chat["sender"], fonts["chat_sender"], sender_w),
-                    font=fonts["chat_sender"], fill=chat["sender_color"],
+                draw_chat_sender(
+                    draw, chat, fonts["chat_sender"], fonts["chat_badge"],
+                    sx + 42, y + 12, sender_w, y + 12,
                 )
                 draw.text((sx + sw - 42, y + 16), timestamp, font=fonts["chat_time"], fill=MUTED, anchor="ra")
                 yy = y + 40
@@ -1118,6 +1277,7 @@ def main():
         "chat_title": font(26, bold=True),
         "chat_empty": font(20),
         "chat_sender": font(23, bold=True),
+        "chat_badge": font(14, bold=True),
         "chat_time": font(16),
         "chat_text": font(22),
         "poll_question": font(22, bold=True),

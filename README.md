@@ -197,13 +197,15 @@ Layout selection in `run-bbb-custom-render.sh`:
 Outside a screen-share/slide interval, layouts 1 and 2 fall back to the
 participant gallery.
 
-Participant labels keep the moderator marker on the name line at the
-bottom-right of the tile, except for a large spotlighted tile where the
-marker stays at the top-left. On narrow tiles it collapses to «М», and
-the name is truncated with an ellipsis when needed. The gallery and
-screen-share side panel use the same rendering. A recent speaker is held
-for 10 seconds, and a speaking participant with a camera is placed in the
-stage before participants without a camera.
+Role markers sit at the top-left of participant tiles. Small tiles use
+«М» for moderator and «В» for presenter; large tiles show the full role
+words. The «Говорит» badge is shown only on large tiles — the green
+border still marks the speaker on every size. Role changes and presenter
+reassignments are applied at the time they occur in the recording. Chat
+blocks are tinted amber for moderator messages and violet for presenter
+messages. A recent speaker is held for 10 seconds, and a speaking
+participant with a camera is placed in the stage before participants
+without a camera.
 
 The files are written to:
 

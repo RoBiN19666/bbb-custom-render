@@ -164,63 +164,149 @@ class ModelIntegrationTests(unittest.TestCase):
         )
 
 
-class _MeasureDraw:
-    def textlength(self, text, font=None):
-        return len(text) * 12
-
-
-class _NameLineDraw(_MeasureDraw):
-    def __init__(self):
-        self.texts = []
-
-    def textbbox(self, xy, text, font=None):
-        return (0, 0, len(text) * 12, 12)
-
-    def rounded_rectangle(self, *args, **kwargs):
-        pass
-
-    def text(self, xy, text, **kwargs):
-        self.texts.append(text)
-
-
 class LabelLayoutTests(unittest.TestCase):
-    def test_moderator_label_uses_full_text_or_short_marker(self):
-        draw = _MeasureDraw()
-        moderator = {"role": "MODERATOR"}
+    def test_role_badge_specs_use_full_words_only_on_large_tiles(self):
+        self.assertEqual(
+            render_pilot.role_badge_specs(False, False, False), [],
+        )
+        self.assertEqual(
+            render_pilot.role_badge_specs(True, False, False),
+            [("М", render_pilot.MODERATOR_COLOR)],
+        )
+        self.assertEqual(
+            render_pilot.role_badge_specs(True, False, True),
+            [("Модератор", render_pilot.MODERATOR_COLOR)],
+        )
+        self.assertEqual(
+            render_pilot.role_badge_specs(False, True, False),
+            [("В", render_pilot.PRESENTER_COLOR)],
+        )
+        self.assertEqual(
+            render_pilot.role_badge_specs(True, True, True),
+            [
+                ("Модератор", render_pilot.MODERATOR_COLOR),
+                ("Ведущий", render_pilot.PRESENTER_COLOR),
+            ],
+        )
+
+    def test_large_tile_threshold(self):
+        self.assertTrue(render_pilot.tile_is_large(900, 450))
+        self.assertFalse(render_pilot.tile_is_large(300, 220))
+        self.assertTrue(
+            render_pilot.tile_is_large(100, 100, spotlight=True),
+        )
+
+    def test_chat_block_style_and_badges(self):
+        moderator_only = {
+            "sender_moderator": True, "sender_presenter": False,
+        }
+        presenter_only = {
+            "sender_moderator": False, "sender_presenter": True,
+        }
+        both = {"sender_moderator": True, "sender_presenter": True}
+        neutral = {"sender_moderator": False, "sender_presenter": False}
 
         self.assertEqual(
-            render_pilot.moderator_label(draw, moderator, None, 372, 400),
-            ("Модератор", 128),
+            render_pilot.chat_block_style(moderator_only),
+            (
+                render_pilot.MODERATOR_CHAT_BG,
+                render_pilot.MODERATOR_COLOR,
+                2,
+            ),
         )
         self.assertEqual(
-            render_pilot.moderator_label(draw, moderator, None, 162, 190),
-            ("М", 32),
+            render_pilot.chat_block_style(presenter_only)[0],
+            render_pilot.PRESENTER_CHAT_BG,
         )
         self.assertEqual(
-            render_pilot.moderator_label(draw, moderator, None, 212, 240),
-            ("М", 32),
+            render_pilot.chat_block_style(presenter_only)[1],
+            render_pilot.PRESENTER_COLOR,
         )
-        self.assertIsNone(
-            render_pilot.moderator_label(
-                draw, {"role": "VIEWER"}, None, 372, 400,
+        self.assertEqual(
+            render_pilot.chat_block_style(both)[0],
+            render_pilot.PRESENTER_CHAT_BG,
+        )
+        self.assertEqual(render_pilot.chat_role_badge_specs(both), [
+            ("М", render_pilot.MODERATOR_COLOR),
+            ("В", render_pilot.PRESENTER_COLOR),
+        ])
+        self.assertEqual(render_pilot.chat_block_style(neutral)[2], 1)
+        self.assertEqual(render_pilot.chat_role_badge_specs(neutral), [])
+
+
+class RoleTimelineTests(unittest.TestCase):
+    def test_role_and_presenter_change_timelines(self):
+        events = [
+            make_event("ParticipantJoinEvent", 0,
+                       userId="u1", externalUserId="e1",
+                       name="Алиса", role="VIEWER"),
+            make_event("ParticipantJoinEvent", 1000,
+                       userId="u2", externalUserId="e2",
+                       name="Борис", role="MODERATOR"),
+            make_event("RecordStatusEvent", 2000, status="true"),
+            make_event("AssignPresenterEvent", 3000,
+                       userid="u1", name="Алиса"),
+            make_event("SetPresenterInPodEvent", 3000,
+                       nextPresenterId="u1",
+                       podId="DEFAULT_PRESENTATION_POD"),
+            make_event("PublicChatEvent", 3500, messageId="m1",
+                       senderId="u1", message="presenter only"),
+            make_event("ParticipantStatusChangeEvent", 4000,
+                       userId="u1", status="role", value="MODERATOR"),
+            make_event("PublicChatEvent", 5000, messageId="m2",
+                       senderId="u1", message="both"),
+            make_event("AssignPresenterEvent", 6000,
+                       userid="u2", name="Борис"),
+            make_event("SetPresenterInPodEvent", 6000,
+                       nextPresenterId="u2",
+                       podId="DEFAULT_PRESENTATION_POD"),
+            make_event("PublicChatEvent", 6500, messageId="m3",
+                       senderId="u2", message="both after switch"),
+            make_event("ParticipantStatusChangeEvent", 7000,
+                       userId="u2", status="role", value="VIEWER"),
+            make_event("PublicChatEvent", 7000, messageId="m4",
+                       senderId="u1", message="moderator only"),
+            make_event("PublicChatEvent", 7500, messageId="m5",
+                       senderId="u2", message="presenter only after demotion"),
+            make_event("RecordStatusEvent", 10000, status="false"),
+        ]
+        root = ET.Element("recording", {"meeting_id": "role-test"})
+        ET.SubElement(root, "meeting", {"name": "Role Room", "id": "role-test"})
+        root.extend(events)
+
+        with tempfile.TemporaryDirectory() as directory:
+            events_path = Path(directory) / "events.xml"
+            events_path.write_bytes(ET.tostring(root, encoding="utf-8"))
+            model = render_pilot.load_model(
+                str(events_path), str(Path(directory) / "raw"),
             )
-        )
 
-    def test_name_line_can_omit_role_for_spotlight(self):
-        draw = _NameLineDraw()
-        moderator = {"name": "Длинное имя модератора", "role": "MODERATOR"}
+        alice = model["participants"]["e1"]
+        boris = model["participants"]["e2"]
+        self.assertFalse(render_pilot.is_moderator_at(alice, 1.5))
+        self.assertTrue(render_pilot.is_presenter_at(alice, 1.5))
+        self.assertTrue(render_pilot.is_moderator_at(alice, 2.5))
+        self.assertTrue(render_pilot.is_moderator_at(alice, 5.5))
+        self.assertFalse(render_pilot.is_presenter_at(alice, 4.0))
+        self.assertTrue(render_pilot.is_moderator_at(boris, 4.5))
+        self.assertTrue(render_pilot.is_presenter_at(boris, 4.5))
+        self.assertFalse(render_pilot.is_moderator_at(boris, 5.5))
+        self.assertTrue(render_pilot.is_presenter_at(boris, 5.5))
 
-        render_pilot.draw_name_line(
-            draw, moderator, None, None, 0, 400, 100,
-            include_role=False,
+        chats = {chat["message"]: chat for chat in model["chats"]}
+        self.assertFalse(chats["presenter only"]["sender_moderator"])
+        self.assertTrue(chats["presenter only"]["sender_presenter"])
+        self.assertTrue(chats["both"]["sender_moderator"])
+        self.assertTrue(chats["both after switch"]["sender_moderator"])
+        self.assertTrue(chats["both after switch"]["sender_presenter"])
+        self.assertFalse(chats["moderator only"]["sender_presenter"])
+        self.assertTrue(chats["moderator only"]["sender_moderator"])
+        self.assertFalse(
+            chats["presenter only after demotion"]["sender_moderator"],
         )
-        self.assertNotIn("Модератор", draw.texts)
-        self.assertNotIn("М", draw.texts)
-
-        render_pilot.draw_name_line(
-            draw, moderator, None, None, 0, 400, 100,
+        self.assertTrue(
+            chats["presenter only after demotion"]["sender_presenter"],
         )
-        self.assertIn("Модератор", draw.texts)
 
 
 if __name__ == "__main__":

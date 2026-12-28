@@ -160,11 +160,13 @@ def extract_screen_frames(video_path, start, duration, base_dir):
     return sorted(glob.glob(os.path.join(base_dir, "screen_*.jpg")))
 
 
-def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
+def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts,
+                          moderator=False, presenter=False):
     p = item["participant"]
     border = ACCENT if speaking else PANEL_3
     if item["kind"] == "webcam":
         width_i, height_i = max(1, int(x1 - x0)), max(1, int(y1 - y0))
+        large = pilot.tile_is_large(width_i, height_i)
         bar_h = 34
         image_h = max(1, height_i - bar_h)
         frame = Image.open(item["frame"]).convert("RGB")
@@ -205,11 +207,16 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
             width=5 if speaking else 2,
         )
         pilot.draw_name_line(
-            draw, p, fonts["tile_name"], fonts["tile_badge"],
+            draw, p, fonts["tile_name"],
             x0, x1, y1 - bar_h / 2,
-            left_pad=10, right_pad=10, tile_width=width_i,
+            left_pad=10, right_pad=10,
+        )
+        pilot.draw_role_badges(
+            draw, moderator, presenter, x0 + 10, y0 + 10,
+            fonts["tile_badge"], large,
         )
     else:
+        large = pilot.tile_is_large(x1 - x0, y1 - y0)
         fill = ACCENT_SOFT if speaking else PANEL_2
         draw.rounded_rectangle(
             [x0, y0, x1, y1], radius=18, fill=fill,
@@ -222,9 +229,13 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts):
         init_font = pilot.font(max(22, int(radius * 0.72)), bold=True)
         draw.text((cx, cy), p["initials"], font=init_font, fill="#0b1220", anchor="mm")
         pilot.draw_name_line(
-            draw, p, fonts["tile_name"], fonts["tile_badge"],
+            draw, p, fonts["tile_name"],
             x0, x1, y1 - 18,
-            left_pad=10, right_pad=10, tile_width=x1 - x0,
+            left_pad=10, right_pad=10,
+        )
+        pilot.draw_role_badges(
+            draw, moderator, presenter, x0 + 10, y0 + 10,
+            fonts["tile_badge"], large,
         )
 
 
@@ -395,6 +406,8 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         draw_participant_tile(
             image, draw, item, x0, y0, x0 + tile_w, y0 + tile_h,
             speaking, fonts,
+            moderator=pilot.is_moderator_at(item["participant"], t_abs),
+            presenter=pilot.is_presenter_at(item["participant"], t_abs),
         )
 
     if show_poll:
@@ -456,19 +469,20 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
             blocks.reverse()
             y = chat_y + 78
             for chat, lines, height in blocks:
+                fill, outline, outline_width = pilot.chat_block_style(chat)
                 draw.rounded_rectangle(
                     [SIDEBAR_X + 20, y, SIDEBAR_X + SIDEBAR_W - 20, y + height],
-                    radius=14, fill=PANEL_2, outline="#263244", width=1,
+                    radius=14, fill=fill, outline=outline,
+                    width=outline_width,
                 )
                 timestamp = dt.datetime.fromtimestamp(
                     (model["t0"] / 1000.0) + chat["time"]
                 ).strftime("%H:%M")
                 timestamp_w = draw.textlength(timestamp, font=fonts["chat_time"])
                 sender_w = max(36, SIDEBAR_W - 76 - timestamp_w)
-                draw.text(
-                    (SIDEBAR_X + 34, y + 9),
-                    pilot.fit_text(draw, chat["sender"], fonts["chat_sender"], sender_w),
-                    font=fonts["chat_sender"], fill=chat["sender_color"],
+                pilot.draw_chat_sender(
+                    draw, chat, fonts["chat_sender"], fonts["chat_badge"],
+                    SIDEBAR_X + 34, y + 9, sender_w, y + 8,
                 )
                 draw.text(
                     (SIDEBAR_X + SIDEBAR_W - 34, y + 12), timestamp,
@@ -565,6 +579,7 @@ def main():
         "tile_badge": pilot.font(14, bold=True),
         "chat_empty": pilot.font(20),
         "chat_sender": pilot.font(18, bold=True),
+        "chat_badge": pilot.font(13, bold=True),
         "chat_time": pilot.font(14),
         "chat_text": pilot.font(18),
         "poll_question": pilot.font(22, bold=True),
@@ -584,6 +599,7 @@ def main():
         "chat_title": pilot.font(26, bold=True),
         "chat_empty": pilot.font(20),
         "chat_sender": pilot.font(23, bold=True),
+        "chat_badge": pilot.font(14, bold=True),
         "chat_time": pilot.font(16),
         "chat_text": pilot.font(22),
         "poll_question": pilot.font(22, bold=True),
