@@ -16,9 +16,13 @@ layout:
 - a speaker stays in the enlarged/highlighted state for 10 seconds after the
   last talking event; short pauses are treated as continuous speech, so a
   teacher who pauses for a couple of seconds while writing does not make the
-  tile shrink and grow again; recently speaking participants are always
-  sorted first in the gallery, compact list and screen-share sidebar, with
-  stable join order inside each group;
+  tile shrink and grow again; the current speaker is first and the previous
+  speaker is second inside their webcam/no-webcam priority (when the two have
+  different webcam status, the webcam participant comes first); the previous
+  speaker keeps that position while the current speaker is talking, even
+  after the 10-second hold; other speakers are sorted webcam-first and then
+  by stable join order; silent participants are also webcam-first with stable
+  join order inside each group;
 - up to 16 gallery tiles are shown; beyond that a `+N` counter represents the
   overflow tiles. The screen-share/slide participant sidebar shows up to 8
   tiles, with a `+N` tile when there are more;
@@ -206,7 +210,9 @@ reassignments are applied at the time they occur in the recording. Chat
 blocks are tinted amber for moderator messages and violet for presenter
 messages. A recent speaker is held for 10 seconds, and a speaking
 participant with a camera is placed in the stage before participants
-without a camera.
+without a camera. The current speaker and the previous speaker are pinned
+at the top of their webcam/no-webcam priority for as long as the current
+speaker talks.
 
 The screen-share «Участники» panel uses three-column avatar tiles with
 smaller names and circles. Webcams use a two-column grid, so one webcam

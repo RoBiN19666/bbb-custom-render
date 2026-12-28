@@ -565,10 +565,12 @@ def _build_speaking_display(talking, participants, duration):
 
     for participant in participants.values():
         intervals = []
+        starts = []
         for user_id in participant.get("user_ids", ()):
-            intervals.extend(
-                _talk_intervals(talking.get(user_id, []), duration)
-            )
+            raw = _talk_intervals(talking.get(user_id, []), duration)
+            intervals.extend(raw)
+            starts.extend(start for start, _end in raw)
+        participant["speech_starts"] = sorted(starts)
         padded = [
             (start, min(duration, end + SPEAKING_HOLD_SECONDS))
             for start, end in intervals
@@ -651,17 +653,96 @@ def load_model(events_path, raw_dir, chat_xml=None):
     }
 
 
+def last_speech_start(participant, t):
+    starts = participant.get("speech_starts")
+    if starts is None:
+        starts = [
+            start for start, _end in participant.get("speaking", [])
+        ]
+    result = -1.0
+    for start in starts:
+        if start <= t and start > result:
+            result = start
+    return result
+
+
+def participant_has_camera(model, participant, t):
+    for track in model.get("camera_tracks", []):
+        if track.get("participant") is not participant:
+            continue
+        if any(start <= t < end for start, end in track.get("visible", [])):
+            return True
+    return False
+
+
+def recent_speakers(model, active, t):
+    """Return the current speaker and the speaker immediately before them."""
+
+    current = None
+    current_index = None
+    current_start = float("-inf")
+    for index, participant in enumerate(active):
+        if not is_talking(model, participant, t):
+            continue
+        start = last_speech_start(participant, t)
+        if start < 0:
+            continue
+        if start > current_start:
+            current = participant
+            current_index = index
+            current_start = start
+    if current is None:
+        return None, None
+
+    previous = None
+    previous_start = float("-inf")
+    for index, participant in enumerate(active):
+        if index == current_index:
+            continue
+        start = last_speech_start(participant, t)
+        if start < 0:
+            continue
+        if start > previous_start:
+            previous = participant
+            previous_start = start
+    return current, previous
+
+
 def active_participants(model, t):
     result = []
-    for key in model["join_order"]:
+    entries = []
+    for index, key in enumerate(model["join_order"]):
         p = model["participants"][key]
         if any(active_at(interval, t) for interval in p["intervals"]):
-            result.append(p)
-    # Stable sort: recently speaking participants first, while preserving
-    # their join order inside each group so two alternating speakers do not
-    # constantly swap places.
-    result.sort(key=lambda participant: 0 if is_talking(model, participant, t) else 1)
-    return result
+            entries.append((p, index))
+
+    current, previous = recent_speakers(
+        model, [entry[0] for entry in entries], t,
+    )
+
+    def order_key(entry):
+        participant, index = entry
+        talking = is_talking(model, participant, t)
+        camera = participant_has_camera(model, participant, t)
+        special = talking or participant is current or participant is previous
+        if participant is current:
+            rank = 0
+        elif participant is previous:
+            rank = 1
+        else:
+            rank = 2
+        # Current/previous speakers stay at the top of their speaking class.
+        # Everyone else keeps join order inside the same (speaking, camera)
+        # priority so equal-priority tiles do not constantly swap places.
+        return (
+            0 if special else 1,
+            0 if camera else 1,
+            rank,
+            index,
+        )
+
+    entries.sort(key=order_key)
+    return [participant for participant, _index in entries]
 
 
 def ensure_camera_frames(camera_tracks, base_dir):
@@ -1119,11 +1200,8 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
                     spotlight=True,
                 )
 
-            others.sort(
-                key=lambda item: 0 if is_talking(
-                    model, item["participant"], t
-                ) else 1
-            )
+            # active_participants() already places the current/previous
+            # speakers first and keeps equal-priority participants stable.
             max_others = 16 - stage_count
             if len(others) > max_others:
                 visible_others = others[:max_others - 1]

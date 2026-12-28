@@ -234,6 +234,138 @@ class LabelLayoutTests(unittest.TestCase):
         self.assertEqual(render_pilot.chat_role_badge_specs(neutral), [])
 
 
+class SpeakerOrderingTests(unittest.TestCase):
+    def _load(self, events):
+        root = ET.Element("recording", {"meeting_id": "speaker-order"})
+        ET.SubElement(root, "meeting", {
+            "name": "Speaker Order", "id": "speaker-order",
+        })
+        root.extend(events)
+        with tempfile.TemporaryDirectory() as directory:
+            events_path = Path(directory) / "events.xml"
+            events_path.write_bytes(ET.tostring(root, encoding="utf-8"))
+            return render_pilot.load_model(
+                str(events_path), str(Path(directory) / "raw"),
+            )
+
+    def _participants(self, **kwargs):
+        events = [
+            make_event("ParticipantJoinEvent", 0,
+                       userId="u1", externalUserId="e1",
+                       name="A", role="VIEWER"),
+            make_event("ParticipantJoinEvent", 1000,
+                       userId="u2", externalUserId="e2",
+                       name="B", role="VIEWER"),
+            make_event("ParticipantJoinEvent", 2000,
+                       userId="u3", externalUserId="e3",
+                       name="C", role="VIEWER"),
+            make_event("ParticipantJoinEvent", 3000,
+                       userId="u4", externalUserId="e4",
+                       name="D", role="VIEWER"),
+            make_event("RecordStatusEvent", 4000, status="true"),
+            make_event("RecordStatusEvent", 40000, status="false"),
+        ]
+        events.extend(kwargs.get("events", []))
+        events.sort(
+            key=lambda event: int(event.findtext("timestampUTC") or 0),
+        )
+        return self._load(events)
+
+    def test_previous_speaker_stays_second_after_hold(self):
+        model = self._participants(events=[
+            make_event("ParticipantTalkingEvent", 5000,
+                       participant="u3", talking="true"),
+            make_event("ParticipantTalkingEvent", 6000,
+                       participant="u3", talking="false"),
+            make_event("ParticipantTalkingEvent", 15000,
+                       participant="u4", talking="true"),
+            make_event("ParticipantTalkingEvent", 16000,
+                       participant="u4", talking="false"),
+        ])
+        self.assertEqual(
+            [p["name"] for p in render_pilot.active_participants(model, 13.0)],
+            ["D", "C", "A", "B"],
+        )
+
+    def test_equal_priority_speakers_keep_stable_order(self):
+        model = self._participants(events=[
+            make_event("ParticipantTalkingEvent", 5000,
+                       participant="u1", talking="true"),
+            make_event("ParticipantTalkingEvent", 5500,
+                       participant="u1", talking="false"),
+            make_event("ParticipantTalkingEvent", 6000,
+                       participant="u2", talking="true"),
+            make_event("ParticipantTalkingEvent", 6500,
+                       participant="u2", talking="false"),
+            make_event("ParticipantTalkingEvent", 7000,
+                       participant="u3", talking="true"),
+            make_event("ParticipantTalkingEvent", 7500,
+                       participant="u3", talking="false"),
+            make_event("ParticipantTalkingEvent", 8000,
+                       participant="u4", talking="true"),
+            make_event("ParticipantTalkingEvent", 8500,
+                       participant="u4", talking="false"),
+        ])
+        self.assertEqual(
+            [p["name"] for p in render_pilot.active_participants(model, 8.0)],
+            ["D", "C", "A", "B"],
+        )
+
+    def test_webcam_priority_inside_speaking_and_silent_groups(self):
+        model = self._participants(events=[
+            make_event("ParticipantTalkingEvent", 5000,
+                       participant="u3", talking="true"),
+            make_event("ParticipantTalkingEvent", 6000,
+                       participant="u3", talking="false"),
+            make_event("ParticipantTalkingEvent", 15000,
+                       participant="u4", talking="true"),
+            make_event("ParticipantTalkingEvent", 16000,
+                       participant="u4", talking="false"),
+        ])
+        model["camera_tracks"].append({
+            "participant": model["participants"]["e1"],
+            "visible": [(0.0, model["duration_seconds"])],
+        })
+        self.assertEqual(
+            [p["name"] for p in render_pilot.active_participants(model, 13.0)],
+            ["D", "C", "A", "B"],
+        )
+
+        model = self._participants(events=[
+            make_event("ParticipantTalkingEvent", 5000,
+                       participant="u3", talking="true"),
+            make_event("ParticipantTalkingEvent", 6000,
+                       participant="u3", talking="false"),
+            make_event("ParticipantTalkingEvent", 15000,
+                       participant="u4", talking="true"),
+            make_event("ParticipantTalkingEvent", 16000,
+                       participant="u4", talking="false"),
+        ])
+        model["camera_tracks"].append({
+            "participant": model["participants"]["e3"],
+            "visible": [(0.0, model["duration_seconds"])],
+        })
+        model["camera_tracks"].append({
+            "participant": model["participants"]["e1"],
+            "visible": [(0.0, model["duration_seconds"])],
+        })
+        self.assertEqual(
+            [p["name"] for p in render_pilot.active_participants(model, 13.0)],
+            ["C", "D", "A", "B"],
+        )
+
+        model = self._participants()
+        for key in ("e1", "e3"):
+            model["camera_tracks"].append({
+                "participant": model["participants"][key],
+                "visible": [(0.0, model["duration_seconds"])],
+            })
+        self.assertEqual(
+            [p["name"] for p in render_pilot.active_participants(model, 20.0)],
+            ["A", "C", "B", "D"],
+        )
+
+
 class RoleTimelineTests(unittest.TestCase):
     def test_role_and_presenter_change_timelines(self):
         events = [

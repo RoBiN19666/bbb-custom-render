@@ -510,9 +510,8 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         else:
             items.append({"kind": "avatar", "participant": participant})
 
-    items.sort(
-        key=lambda item: 0 if pilot.is_talking(model, item["participant"], t_abs) else 1
-    )
+    # active_participants() already places the current/previous speakers first
+    # and keeps equal-priority participants stable.
     webcam_items = [item for item in items if item["kind"] == "webcam"]
     avatar_items = [item for item in items if item["kind"] == "avatar"]
     gap = PARTICIPANT_GAP
