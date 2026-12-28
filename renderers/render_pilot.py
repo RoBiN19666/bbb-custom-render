@@ -948,8 +948,8 @@ def draw_overflow_tile(draw, count, x0, y0, x1, y1):
         outline=PANEL_3, width=3,
     )
     cx, cy = x0 + tile_w / 2, y0 + tile_h / 2
-    plus_font = font(max(28, min(52, int(tile_h * 0.24))), bold=True)
-    label_font = font(max(14, min(22, int(tile_h * 0.09))), bold=False)
+    plus_font = font(max(20, min(48, int(tile_h * 0.24))), bold=True)
+    label_font = font(max(11, min(20, int(tile_h * 0.09))), bold=False)
     draw.text((cx, cy - 18), f"+{count}", font=plus_font, fill=TEXT, anchor="mm")
     draw.text((cx, cy + 28), "ещё", font=label_font, fill=MUTED, anchor="mm")
 

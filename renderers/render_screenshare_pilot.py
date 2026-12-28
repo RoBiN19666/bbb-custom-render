@@ -36,6 +36,15 @@ MAIN_W = 1400
 SIDEBAR_X = 1450
 SIDEBAR_W = 430
 
+PARTICIPANT_GAP = 10.0
+PARTICIPANT_MAX_SLOTS = 12
+AVATAR_COLS = 3
+AVATAR_HEIGHT = 78.0
+WEBCAM_COLS = 2
+WEBCAM_CAP = 4
+WEBCAM_SINGLE_MAX_HEIGHT = 150.0
+WEBCAM_MULTI_MAX_HEIGHT = 130.0
+
 BG = pilot.BG
 PANEL = pilot.PANEL
 PANEL_2 = pilot.PANEL_2
@@ -148,6 +157,98 @@ def screen_active(deskshare_events, t_abs):
     return current_event(deskshare_events, t_abs) is not None
 
 
+def participant_panel_plan(webcam_count, avatar_count, inner_width,
+                           available_height):
+    """Choose webcam/avatar sizes for the small participants panel."""
+
+    gap = PARTICIPANT_GAP
+    avatar_width = (inner_width - (AVATAR_COLS - 1) * gap) / AVATAR_COLS
+    avatar_height = AVATAR_HEIGHT
+
+    visible_webcams = min(webcam_count, WEBCAM_CAP)
+    hidden_webcams = webcam_count - visible_webcams
+    if visible_webcams == 1:
+        webcam_cols = 1
+    elif visible_webcams > 1:
+        webcam_cols = WEBCAM_COLS
+    else:
+        webcam_cols = 0
+    webcam_width = (
+        inner_width if webcam_cols == 1
+        else ((inner_width - gap) / 2 if webcam_cols == 2 else 0.0)
+    )
+    webcam_rows = (
+        math.ceil(visible_webcams / webcam_cols) if webcam_cols else 0
+    )
+    target_height = (
+        WEBCAM_SINGLE_MAX_HEIGHT
+        if webcam_cols == 1 else WEBCAM_MULTI_MAX_HEIGHT
+    )
+    remaining = avatar_count + hidden_webcams
+    reserve_avatar = (avatar_height + gap) if remaining else 0.0
+    webcam_height = 0.0
+    if webcam_rows:
+        available_webcam = max(0.0, available_height - reserve_avatar)
+        webcam_height = (
+            available_webcam - (webcam_rows - 1) * gap
+        ) / webcam_rows
+        webcam_height = max(60.0, min(target_height, webcam_height))
+    webcam_section_height = (
+        webcam_rows * webcam_height + (webcam_rows - 1) * gap
+        if webcam_rows else 0.0
+    )
+    avatar_area = available_height - webcam_section_height - (
+        gap if webcam_rows else 0.0
+    )
+    avatar_rows = 0
+    if avatar_area >= avatar_height - 1e-6:
+        avatar_rows = int((avatar_area + gap) // (avatar_height + gap))
+    if remaining and avatar_rows == 0:
+        avatar_rows = 1
+    avatar_slots = avatar_rows * AVATAR_COLS
+    overflow_candidate = bool(hidden_webcams) or avatar_count > avatar_slots
+    if overflow_candidate:
+        avatar_limit = max(0, avatar_slots - 1)
+        max_participants = PARTICIPANT_MAX_SLOTS - 1
+    else:
+        avatar_limit = avatar_slots
+        max_participants = PARTICIPANT_MAX_SLOTS
+    avatar_visible = min(avatar_count, avatar_limit)
+    allowed_avatars = max(0, max_participants - visible_webcams)
+    avatar_visible = min(avatar_visible, allowed_avatars)
+    overflow_count = (
+        webcam_count + avatar_count - visible_webcams - avatar_visible
+    )
+    if overflow_count > 0 and not overflow_candidate:
+        allowed_avatars = max(
+            0, PARTICIPANT_MAX_SLOTS - 1 - visible_webcams,
+        )
+        avatar_visible = min(avatar_visible, allowed_avatars)
+        overflow_count = (
+            webcam_count + avatar_count - visible_webcams - avatar_visible
+        )
+    overflow = overflow_count > 0
+    avatar_slots_used = avatar_visible + (1 if overflow else 0)
+    avatar_rows_used = (
+        math.ceil(avatar_slots_used / AVATAR_COLS) if avatar_slots_used else 0
+    )
+    return {
+        "webcam_count": visible_webcams,
+        "webcam_cols": webcam_cols,
+        "webcam_rows": webcam_rows,
+        "webcam_width": webcam_width,
+        "webcam_height": webcam_height,
+        "webcam_section_height": webcam_section_height,
+        "avatar_cols": AVATAR_COLS,
+        "avatar_width": avatar_width,
+        "avatar_height": avatar_height,
+        "avatar_rows": avatar_rows_used,
+        "avatar_count": avatar_visible,
+        "overflow_count": overflow_count,
+        "overflow": overflow,
+    }
+
+
 def extract_screen_frames(video_path, start, duration, base_dir):
     os.makedirs(base_dir, exist_ok=True)
     subprocess.run([
@@ -167,7 +268,7 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts,
     if item["kind"] == "webcam":
         width_i, height_i = max(1, int(x1 - x0)), max(1, int(y1 - y0))
         large = pilot.tile_is_large(width_i, height_i)
-        bar_h = 34
+        bar_h = 30
         image_h = max(1, height_i - bar_h)
         frame = Image.open(item["frame"]).convert("RGB")
         background = ImageOps.fit(
@@ -207,12 +308,12 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts,
             width=5 if speaking else 2,
         )
         pilot.draw_name_line(
-            draw, p, fonts["tile_name"],
+            draw, p, fonts["tile_name_webcam"],
             x0, x1, y1 - bar_h / 2,
             left_pad=10, right_pad=10,
         )
         pilot.draw_role_badges(
-            draw, moderator, presenter, x0 + 10, y0 + 10,
+            draw, moderator, presenter, x0 + 8, y0 + 8,
             fonts["tile_badge"], large,
         )
     else:
@@ -222,19 +323,19 @@ def draw_participant_tile(image, draw, item, x0, y0, x1, y1, speaking, fonts,
             [x0, y0, x1, y1], radius=18, fill=fill,
             outline=border, width=5 if speaking else 2,
         )
-        radius = max(32, min(x1 - x0, y1 - y0) * 0.25)
+        radius = max(18, min(x1 - x0, y1 - y0) * 0.22)
         cx = x0 + (x1 - x0) / 2
-        cy = y0 + (y1 - y0) * 0.40
+        cy = y0 + (y1 - y0) * 0.38
         draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], fill=p["color"])
-        init_font = pilot.font(max(22, int(radius * 0.72)), bold=True)
+        init_font = pilot.font(max(16, int(radius * 0.72)), bold=True)
         draw.text((cx, cy), p["initials"], font=init_font, fill="#0b1220", anchor="mm")
         pilot.draw_name_line(
-            draw, p, fonts["tile_name"],
-            x0, x1, y1 - 18,
-            left_pad=10, right_pad=10,
+            draw, p, fonts["tile_name_avatar"],
+            x0, x1, y1 - 16,
+            left_pad=8, right_pad=8,
         )
         pilot.draw_role_badges(
-            draw, moderator, presenter, x0 + 10, y0 + 10,
+            draw, moderator, presenter, x0 + 8, y0 + 8,
             fonts["tile_badge"], large,
         )
 
@@ -374,37 +475,83 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         else:
             items.append({"kind": "avatar", "participant": participant})
 
-    total_items = len(items)
     items.sort(
         key=lambda item: 0 if pilot.is_talking(model, item["participant"], t_abs) else 1
     )
-    if total_items > 8:
-        items = items[:7]
-        items.append({"kind": "overflow", "count": total_items - 7})
-    else:
-        items = items[:8]
-    gap = 10
+    webcam_items = [item for item in items if item["kind"] == "webcam"]
+    avatar_items = [item for item in items if item["kind"] == "avatar"]
+    gap = PARTICIPANT_GAP
     tile_top = participants_y + 64
     tile_bottom = participants_y + participants_h - 12
-    cols = 1 if len(items) <= 2 else 2
-    tile_w = (SIDEBAR_W - 40 - (cols - 1) * gap) / cols
-    rows = max(1, math.ceil(len(items) / cols)) if items else 1
     available_h = tile_bottom - tile_top
-    tile_h = min(
-        (available_h - (rows - 1) * gap) / rows,
-        tile_w * 0.75,
+    inner_x = SIDEBAR_X + 20
+    inner_w = SIDEBAR_W - 40
+    plan = participant_panel_plan(
+        len(webcam_items), len(avatar_items), inner_w, available_h,
     )
-    for index, item in enumerate(items):
-        row = index // cols
-        col = index % cols
-        x0 = SIDEBAR_X + 20 + col * (tile_w + gap)
-        y0 = tile_top + row * (tile_h + gap)
+    visible_webcams = webcam_items[:plan["webcam_count"]]
+    visible_avatars = avatar_items[:plan["avatar_count"]]
+    avatar_display_items = list(visible_avatars)
+    if plan["overflow"]:
+        avatar_display_items.append({
+            "kind": "overflow",
+            "count": plan["overflow_count"],
+        })
+
+    webcam_cols = plan["webcam_cols"]
+    if visible_webcams and webcam_cols:
+        for index, item in enumerate(visible_webcams):
+            row = index // webcam_cols
+            col = index % webcam_cols
+            in_row = min(
+                webcam_cols, len(visible_webcams) - row * webcam_cols,
+            )
+            row_w = (
+                in_row * plan["webcam_width"] + (in_row - 1) * gap
+            )
+            x0 = (
+                inner_x + (inner_w - row_w) / 2
+                + col * (plan["webcam_width"] + gap)
+            )
+            y0 = tile_top + row * (plan["webcam_height"] + gap)
+            speaking = pilot.is_talking(model, item["participant"], t_abs)
+            draw_participant_tile(
+                image, draw, item,
+                x0, y0,
+                x0 + plan["webcam_width"], y0 + plan["webcam_height"],
+                speaking, fonts,
+                moderator=pilot.is_moderator_at(item["participant"], t_abs),
+                presenter=pilot.is_presenter_at(item["participant"], t_abs),
+            )
+
+    avatar_top = tile_top + (
+        plan["webcam_section_height"] + gap
+        if plan["webcam_rows"] else 0.0
+    )
+    avatar_cols = plan["avatar_cols"]
+    for index, item in enumerate(avatar_display_items):
+        row = index // avatar_cols
+        col = index % avatar_cols
+        in_row = min(
+            avatar_cols, len(avatar_display_items) - row * avatar_cols,
+        )
+        row_w = in_row * plan["avatar_width"] + (in_row - 1) * gap
+        x0 = (
+            inner_x + (inner_w - row_w) / 2
+            + col * (plan["avatar_width"] + gap)
+        )
+        y0 = avatar_top + row * (plan["avatar_height"] + gap)
         if item["kind"] == "overflow":
-            pilot.draw_overflow_tile(draw, item["count"], x0, y0, x0 + tile_w, y0 + tile_h)
+            pilot.draw_overflow_tile(
+                draw, item["count"], x0, y0,
+                x0 + plan["avatar_width"], y0 + plan["avatar_height"],
+            )
             continue
         speaking = pilot.is_talking(model, item["participant"], t_abs)
         draw_participant_tile(
-            image, draw, item, x0, y0, x0 + tile_w, y0 + tile_h,
+            image, draw, item,
+            x0, y0,
+            x0 + plan["avatar_width"], y0 + plan["avatar_height"],
             speaking, fonts,
             moderator=pilot.is_moderator_at(item["participant"], t_abs),
             presenter=pilot.is_presenter_at(item["participant"], t_abs),
@@ -575,8 +722,10 @@ def main():
         "meta": pilot.font(17),
         "section": pilot.font(24, bold=True),
         "screen_name": pilot.font(18),
-        "tile_name": pilot.font(17, bold=True),
-        "tile_badge": pilot.font(14, bold=True),
+        "tile_name": pilot.font(14, bold=True),
+        "tile_name_webcam": pilot.font(15, bold=True),
+        "tile_name_avatar": pilot.font(14, bold=True),
+        "tile_badge": pilot.font(12, bold=True),
         "chat_empty": pilot.font(20),
         "chat_sender": pilot.font(18, bold=True),
         "chat_badge": pilot.font(13, bold=True),

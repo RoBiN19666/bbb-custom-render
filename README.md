@@ -207,6 +207,13 @@ messages. A recent speaker is held for 10 seconds, and a speaking
 participant with a camera is placed in the stage before participants
 without a camera.
 
+The screen-share «Участники» panel uses three-column avatar tiles with
+smaller names and circles. Webcams are larger: one webcam spans the full
+panel width, two to four webcams use two columns, and additional webcams
+fold into the overflow tile. Speaking webcams and avatars are sorted
+first. Up to twelve tiles (including overflow) are shown; the rest go to
+the overflow counter.
+
 The files are written to:
 
 - `/opt/bbb-custom/` — renderer Python files;
