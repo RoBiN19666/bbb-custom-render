@@ -30,7 +30,7 @@ class ParticipantPanelPlanTests(unittest.TestCase):
         self.assertEqual(plan["webcam_count"], 1)
         self.assertEqual(plan["webcam_cols"], 2)
         self.assertAlmostEqual(plan["webcam_width"], 190.0)
-        self.assertAlmostEqual(plan["webcam_height"], 130.0)
+        self.assertAlmostEqual(plan["webcam_height"], 160.0)
         self.assertGreater(plan["webcam_width"], plan["avatar_width"])
         self.assertGreater(plan["webcam_height"], plan["avatar_height"])
         self.assertEqual(plan["avatar_count"], 8)
@@ -43,7 +43,7 @@ class ParticipantPanelPlanTests(unittest.TestCase):
         self.assertEqual(plan["webcam_cols"], 2)
         self.assertEqual(plan["webcam_rows"], 1)
         self.assertAlmostEqual(plan["webcam_width"], 190.0)
-        self.assertAlmostEqual(plan["webcam_height"], 130.0)
+        self.assertAlmostEqual(plan["webcam_height"], 160.0)
         self.assertEqual(plan["avatar_count"], 8)
         self.assertGreater(plan["webcam_height"], plan["avatar_height"])
 
@@ -53,6 +53,7 @@ class ParticipantPanelPlanTests(unittest.TestCase):
         )
         self.assertEqual(plan["webcam_count"], 4)
         self.assertEqual(plan["webcam_rows"], 2)
+        self.assertAlmostEqual(plan["webcam_height"], 163.0)
         self.assertEqual(plan["avatar_rows"], 1)
         self.assertEqual(plan["avatar_count"], 2)
         self.assertEqual(plan["overflow_count"], 14)
@@ -64,6 +65,16 @@ class ParticipantPanelPlanTests(unittest.TestCase):
         self.assertEqual(plan["webcam_count"], 4)
         self.assertTrue(plan["overflow"])
         self.assertEqual(plan["overflow_count"], 14)
+
+    def test_poll_sized_panel_keeps_two_avatar_rows(self):
+        plan = render_screenshare_pilot.participant_panel_plan(
+            1, 19, 390, 324,
+        )
+        self.assertEqual(plan["webcam_count"], 1)
+        self.assertAlmostEqual(plan["webcam_height"], 148.0)
+        self.assertEqual(plan["avatar_rows"], 2)
+        self.assertEqual(plan["avatar_count"], 5)
+        self.assertTrue(plan["overflow"])
 
 
 if __name__ == "__main__":

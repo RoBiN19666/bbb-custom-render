@@ -214,6 +214,13 @@ shown before the rest fold into the overflow tile. Speaking webcams and
 avatars are sorted first. Up to twelve tiles (including overflow) are
 shown; the rest go to the overflow counter.
 
+The page uses one 20 px gutter and a compact 64 px top bar; the main
+content and sidebar extend to the same 20 px bottom margin. Sidebar
+panels use the same 20 px inner padding and 20 px gaps. In the
+participants panel, spare height is given to webcam tiles first; the
+poll, when present, takes its own 300 px block between participants and
+chat.
+
 The files are written to:
 
 - `/opt/bbb-custom/` — renderer Python files;

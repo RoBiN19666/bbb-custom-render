@@ -31,10 +31,10 @@ MARGIN = pilot.MARGIN
 TOP_H = pilot.TOP_H
 CONTENT_Y = pilot.CONTENT_Y
 CONTENT_H = pilot.CONTENT_H
-MAIN_X = 40
-MAIN_W = 1400
-SIDEBAR_X = 1450
-SIDEBAR_W = 430
+MAIN_X = pilot.MARGIN
+SIDEBAR_W = pilot.SIDEBAR_W
+SIDEBAR_X = W - pilot.MARGIN - SIDEBAR_W
+MAIN_W = SIDEBAR_X - pilot.GAP - MAIN_X
 
 PARTICIPANT_GAP = 10.0
 PARTICIPANT_MAX_SLOTS = 12
@@ -43,6 +43,7 @@ AVATAR_HEIGHT = 78.0
 WEBCAM_COLS = 2
 WEBCAM_CAP = 4
 WEBCAM_MAX_HEIGHT = 130.0
+WEBCAM_FILL_MAX_HEIGHT = 180.0
 
 BG = pilot.BG
 PANEL = pilot.PANEL
@@ -222,6 +223,22 @@ def participant_panel_plan(webcam_count, avatar_count, inner_width,
     avatar_rows_used = (
         math.ceil(avatar_slots_used / AVATAR_COLS) if avatar_slots_used else 0
     )
+    if webcam_rows and avatar_rows_used:
+        avatar_used_height = (
+            avatar_rows_used * avatar_height
+            + (avatar_rows_used - 1) * gap
+        )
+        max_webcam_section = (
+            available_height - gap - avatar_used_height
+        )
+        fill_height = (
+            max_webcam_section - (webcam_rows - 1) * gap
+        ) / webcam_rows
+        if fill_height > webcam_height:
+            webcam_height = min(WEBCAM_FILL_MAX_HEIGHT, fill_height)
+            webcam_section_height = (
+                webcam_rows * webcam_height + (webcam_rows - 1) * gap
+            )
     return {
         "webcam_count": visible_webcams,
         "webcam_cols": webcam_cols,
@@ -339,9 +356,9 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
 
     draw.rectangle([0, 0, W, TOP_H], fill=PANEL)
     draw.line([0, TOP_H - 1, W, TOP_H - 1], fill="#1f2937", width=2)
-    draw.text((MARGIN, 10), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
+    draw.text((MARGIN, 6), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
     draw.text(
-        (MARGIN, 27),
+        (MARGIN, 22),
         pilot.fit_text(draw, model["meeting_name"], fonts["title"], W - 700),
         font=fonts["title"], fill=TEXT,
     )
@@ -358,7 +375,7 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     )
     show_poll = poll is not None
     draw.text(
-        (W - MARGIN, 32),
+        (W - MARGIN, 28),
         f"{current_dt.strftime('%d.%m.%Y %H:%M:%S')} · {elapsed_text} · Участников: {len(active)}",
         font=fonts["meta"], fill=MUTED, anchor="ra",
     )
@@ -375,14 +392,14 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         fill="#0f172a",
     )
     draw.text(
-        (MAIN_X + 24, CONTENT_Y + 13),
+        (MAIN_X + 20, CONTENT_Y + 13),
         content_heading,
         font=fonts["small"], fill=MUTED,
     )
     label = content_label if content_label is not None else f"Экран: {screen_presenter}"
     if label:
         draw.text(
-            (MAIN_X + MAIN_W - 24, CONTENT_Y + 13),
+        (MAIN_X + MAIN_W - 20, CONTENT_Y + 13),
             pilot.fit_text(draw, label, fonts["screen_name"], MAIN_W - 380),
             font=fonts["screen_name"], fill=TEXT, anchor="ra",
         )
@@ -435,18 +452,18 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     participants_y = CONTENT_Y
     if show_poll:
         if show_chat:
-            participants_h = 380
+            participants_h = 400
         else:
-            participants_h = CONTENT_H - render_polls.POLL_PANEL_HEIGHT - 16
+            participants_h = CONTENT_H - render_polls.POLL_PANEL_HEIGHT - pilot.GAP
     else:
         participants_h = 500 if show_chat else CONTENT_H
     draw.rounded_rectangle(
         [SIDEBAR_X, participants_y, SIDEBAR_X + SIDEBAR_W, participants_y + participants_h],
         radius=26, fill=PANEL, outline="#1f2937", width=2,
     )
-    draw.text((SIDEBAR_X + 22, participants_y + 20), "Участники", font=fonts["section"], fill=TEXT)
+    draw.text((SIDEBAR_X + 20, participants_y + 14), "Участники", font=fonts["section"], fill=TEXT)
     draw.text(
-        (SIDEBAR_X + SIDEBAR_W - 22, participants_y + 30),
+        (SIDEBAR_X + SIDEBAR_W - 20, participants_y + 22),
         str(len(active)), font=fonts["meta"], fill=MUTED, anchor="ra",
     )
 
@@ -471,8 +488,8 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     webcam_items = [item for item in items if item["kind"] == "webcam"]
     avatar_items = [item for item in items if item["kind"] == "avatar"]
     gap = PARTICIPANT_GAP
-    tile_top = participants_y + 64
-    tile_bottom = participants_y + participants_h - 12
+    tile_top = participants_y + 56
+    tile_bottom = participants_y + participants_h - 20
     available_h = tile_bottom - tile_top
     inner_x = SIDEBAR_X + 20
     inner_w = SIDEBAR_W - 40
@@ -548,7 +565,7 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         )
 
     if show_poll:
-        poll_y = participants_y + participants_h + 16
+        poll_y = participants_y + participants_h + pilot.GAP
         render_polls.draw_poll_panel(
             draw,
             poll,
@@ -564,9 +581,9 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     # Chat panel: hidden if chat was never used, otherwise it appears with
     # the first message. Before that, the participant panel uses full height.
     if show_chat:
-        chat_y = participants_y + participants_h + 16
+        chat_y = participants_y + participants_h + pilot.GAP
         if show_poll:
-            chat_y += render_polls.POLL_PANEL_HEIGHT + 16
+            chat_y += render_polls.POLL_PANEL_HEIGHT + pilot.GAP
         chat_h = CONTENT_Y + CONTENT_H - chat_y
         draw.rounded_rectangle(
             [SIDEBAR_X, chat_y, SIDEBAR_X + SIDEBAR_W, chat_y + chat_h],
@@ -577,13 +594,13 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
             if chat["time"] <= t_abs
             and (chat.get("out") is None or t_abs < chat["out"])
         ]
-        draw.text((SIDEBAR_X + 22, chat_y + 18), "Чат", font=fonts["section"], fill=TEXT)
+        draw.text((SIDEBAR_X + 20, chat_y + 14), "Чат", font=fonts["section"], fill=TEXT)
         draw.text(
-            (SIDEBAR_X + SIDEBAR_W - 22, chat_y + 28),
+            (SIDEBAR_X + SIDEBAR_W - 20, chat_y + 22),
             str(len(visible_chats)), font=fonts["meta"], fill=MUTED, anchor="ra",
         )
         draw.line(
-            [SIDEBAR_X + 22, chat_y + 62, SIDEBAR_X + SIDEBAR_W - 22, chat_y + 62],
+            [SIDEBAR_X + 20, chat_y + 54, SIDEBAR_X + SIDEBAR_W - 20, chat_y + 54],
             fill="#1f2937", width=2,
         )
         if not visible_chats:
@@ -592,19 +609,19 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
                 "Сообщений пока нет", font=fonts["chat_empty"], fill=MUTED, anchor="mm",
             )
         else:
-            chat_area_h = chat_h - 80
-            chat_area_w = SIDEBAR_W - 48
+            chat_area_h = chat_h - 86
+            chat_area_w = SIDEBAR_W - 40
             blocks = []
             total_h = 0
             for chat in reversed(visible_chats):
-                lines = pilot.wrap_text(draw, chat["message"], fonts["chat_text"], chat_area_w - 28)
+                lines = pilot.wrap_text(draw, chat["message"], fonts["chat_text"], chat_area_w - 40)
                 height = 28 + len(lines) * 23 + 16
                 if total_h + height > chat_area_h and blocks:
                     break
                 blocks.append((chat, lines, height))
                 total_h += height + 10
             blocks.reverse()
-            y = chat_y + 78
+            y = chat_y + 66
             for chat, lines, height in blocks:
                 fill, outline, outline_width = pilot.chat_block_style(chat)
                 draw.rounded_rectangle(
@@ -616,18 +633,18 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
                     (model["t0"] / 1000.0) + chat["time"]
                 ).strftime("%H:%M")
                 timestamp_w = draw.textlength(timestamp, font=fonts["chat_time"])
-                sender_w = max(36, SIDEBAR_W - 76 - timestamp_w)
+                sender_w = max(36, SIDEBAR_W - 88 - timestamp_w)
                 pilot.draw_chat_sender(
                     draw, chat, fonts["chat_sender"], fonts["chat_badge"],
-                    SIDEBAR_X + 34, y + 9, sender_w, y + 8,
+                    SIDEBAR_X + 40, y + 8, sender_w, y + 8,
                 )
                 draw.text(
-                    (SIDEBAR_X + SIDEBAR_W - 34, y + 12), timestamp,
+                    (SIDEBAR_X + SIDEBAR_W - 40, y + 11), timestamp,
                     font=fonts["chat_time"], fill=MUTED, anchor="ra",
                 )
-                yy = y + 32
+                yy = y + 30
                 for line in lines:
-                    draw.text((SIDEBAR_X + 34, yy), line, font=fonts["chat_text"], fill=TEXT)
+                    draw.text((SIDEBAR_X + 40, yy), line, font=fonts["chat_text"], fill=TEXT)
                     yy += 23
                 y += height + 10
 

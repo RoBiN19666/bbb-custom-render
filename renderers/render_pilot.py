@@ -31,12 +31,12 @@ from render_timeline import RecordingTimeline
 
 W, H = 1920, 1080
 RENDER_FPS = 5
-MARGIN = 40
-TOP_H = 84
-CONTENT_Y = 100
-CONTENT_H = 940
+MARGIN = 20
+TOP_H = 64
+CONTENT_Y = TOP_H + 20
+CONTENT_H = H - CONTENT_Y - MARGIN
 SIDEBAR_W = 430
-GAP = 24
+GAP = 20
 MAIN_W = W - MARGIN * 2 - SIDEBAR_W - GAP
 SIDEBAR_X = MARGIN + MAIN_W + GAP
 
@@ -981,8 +981,8 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
     # Top bar
     draw.rectangle([0, 0, W, TOP_H], fill=PANEL)
     draw.line([0, TOP_H - 1, W, TOP_H - 1], fill="#1f2937", width=2)
-    draw.text((MARGIN, 10), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
-    draw.text((MARGIN, 27), fit_text(draw, model["meeting_name"], fonts["title"], W - 700), font=fonts["title"], fill=TEXT)
+    draw.text((MARGIN, 6), "ЗАПИСЬ ВСТРЕЧИ", font=fonts["small"], fill=MUTED)
+    draw.text((MARGIN, 22), fit_text(draw, model["meeting_name"], fonts["title"], W - 700), font=fonts["title"], fill=TEXT)
 
     start_dt = dt.datetime.fromtimestamp(model["t0"] / 1000.0)
     current_dt = start_dt + dt.timedelta(seconds=t)
@@ -1002,7 +1002,7 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
     elapsed_text = format_elapsed(t if elapsed is None else elapsed)
     date_text = current_dt.strftime("%d.%m.%Y %H:%M:%S")
     draw.text(
-        (W - MARGIN, 32),
+        (W - MARGIN, 28),
         f"{date_text} · {elapsed_text} · Участников: {len(active)}",
         font=fonts["meta"], fill=MUTED, anchor="ra",
     )
@@ -1174,56 +1174,56 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
     if show_chat:
         sx = sidebar_x
         sy = CONTENT_Y + (
-            render_polls.POLL_PANEL_HEIGHT + 16 if show_poll else 0
+            render_polls.POLL_PANEL_HEIGHT + GAP if show_poll else 0
         )
         sw = SIDEBAR_W
         sh = CONTENT_H - (
-            render_polls.POLL_PANEL_HEIGHT + 16 if show_poll else 0
+            render_polls.POLL_PANEL_HEIGHT + GAP if show_poll else 0
         )
         draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=26, fill=PANEL, outline="#1f2937", width=2)
-        draw.text((sx + 24, sy + 18), "Чат", font=fonts["chat_title"], fill=TEXT)
+        draw.text((sx + 20, sy + 14), "Чат", font=fonts["chat_title"], fill=TEXT)
         visible_chats = [
             c for c in model["chats"]
             if c["time"] <= t and (c.get("out") is None or t < c["out"])
         ]
-        draw.text((sx + sw - 24, sy + 28), str(len(visible_chats)), font=fonts["meta"], fill=MUTED, anchor="ra")
-        draw.line([sx + 24, sy + 60, sx + sw - 24, sy + 60], fill="#1f2937", width=2)
+        draw.text((sx + sw - 20, sy + 22), str(len(visible_chats)), font=fonts["meta"], fill=MUTED, anchor="ra")
+        draw.line([sx + 20, sy + 54, sx + sw - 20, sy + 54], fill="#1f2937", width=2)
 
         if not visible_chats:
-            draw.text((sx + sw / 2, sy + 200), "Сообщений пока нет", font=fonts["chat_empty"], fill=MUTED, anchor="mm")
+            draw.text((sx + sw / 2, sy + 180), "Сообщений пока нет", font=fonts["chat_empty"], fill=MUTED, anchor="mm")
         else:
-            chat_area_w = sw - 48
-            chat_area_h = sh - 90
+            chat_area_w = sw - 40
+            chat_area_h = sh - 86
             # Keep the most recent messages that fit in the sidebar.
             blocks = []
             total_h = 0
             for chat in reversed(visible_chats):
-                lines = wrap_text(draw, chat["message"], fonts["chat_text"], chat_area_w - 36)
+                lines = wrap_text(draw, chat["message"], fonts["chat_text"], chat_area_w - 40)
                 height = 34 + len(lines) * 29 + 22
                 if total_h + height > chat_area_h and blocks:
                     break
                 blocks.append((chat, lines, height))
                 total_h += height + 14
             blocks.reverse()
-            y = sy + 78
+            y = sy + 66
             for chat, lines, height in blocks:
                 fill, outline, outline_width = chat_block_style(chat)
                 draw.rounded_rectangle(
-                    [sx + 24, y, sx + sw - 24, y + height],
+                    [sx + 20, y, sx + sw - 20, y + height],
                     radius=16, fill=fill, outline=outline,
                     width=outline_width,
                 )
                 timestamp = dt.datetime.fromtimestamp((model["t0"] / 1000.0) + chat["time"]).strftime("%H:%M")
                 timestamp_w = draw.textlength(timestamp, font=fonts["chat_time"])
-                sender_w = max(40, sw - 92 - timestamp_w)
+                sender_w = max(40, sw - 88 - timestamp_w)
                 draw_chat_sender(
                     draw, chat, fonts["chat_sender"], fonts["chat_badge"],
-                    sx + 42, y + 12, sender_w, y + 12,
+                    sx + 40, y + 10, sender_w, y + 10,
                 )
-                draw.text((sx + sw - 42, y + 16), timestamp, font=fonts["chat_time"], fill=MUTED, anchor="ra")
-                yy = y + 40
+                draw.text((sx + sw - 40, y + 14), timestamp, font=fonts["chat_time"], fill=MUTED, anchor="ra")
+                yy = y + 38
                 for line in lines:
-                    draw.text((sx + 42, yy), line, font=fonts["chat_text"], fill=TEXT)
+                    draw.text((sx + 40, yy), line, font=fonts["chat_text"], fill=TEXT)
                     yy += 29
                 y += height + 14
 

@@ -351,16 +351,16 @@ def _active_respondents(poll, at_time=None):
 
 
 def _footer(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
-    draw.line([x0 + 22, y1 - 40, x1 - 22, y1 - 40], fill=PANEL_3, width=1)
+    draw.line([x0 + 20, y1 - 40, x1 - 20, y1 - 40], fill=PANEL_3, width=1)
     small = fonts["poll_small"]
     if mode == "active":
         text = f"Уже ответили: {_active_respondents(poll, at_time)}"
     else:
         text = f"Ответов: {poll['total_votes']}"
-    draw.text((x0 + 22, y1 - 26), text, font=small, fill=MUTED)
+    draw.text((x0 + 20, y1 - 26), text, font=small, fill=MUTED)
     if mode == "final" and poll.get("respondents") != poll.get("total_votes"):
         draw.text(
-            (x1 - 22, y1 - 26),
+        (x1 - 20, y1 - 26),
             f"Участников: {poll.get('respondents', 0)}",
             font=small, fill=MUTED, anchor="ra",
         )
@@ -376,33 +376,33 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
         width=2,
     )
     draw.rounded_rectangle(
-        [x0 + 22, y0 + 18, x0 + 124, y0 + 51],
+        [x0 + 20, y0 + 18, x0 + 122, y0 + 51],
         radius=16,
         fill=ACCENT,
     )
     draw.text(
-        (x0 + 73, y0 + 34),
+        (x0 + 71, y0 + 34),
         "ОПРОС",
         font=fonts["poll_badge"],
         fill="#081322",
         anchor="mm",
     )
     draw.text(
-        (x1 - 22, y0 + 35),
+        (x1 - 20, y0 + 35),
         "ИДЁТ ГОЛОСОВАНИЕ" if mode == "active" else "РЕЗУЛЬТАТЫ",
         font=fonts["poll_status"],
         fill=MUTED,
         anchor="rm",
     )
 
-    inner_w = x1 - x0 - 44
+    inner_w = x1 - x0 - 40
     question_font = fonts["poll_question"]
     question_lines = _wrap_text(
         draw, poll.get("question") or "Опрос", question_font, inner_w, 2,
     )
     q_y = y0 + 66
     for line in question_lines:
-        draw.text((x0 + 22, q_y), line, font=question_font, fill=TEXT)
+        draw.text((x0 + 20, q_y), line, font=question_font, fill=TEXT)
         q_y += 27
     body_y = q_y + 7
     body_bottom = y1 - 52
@@ -421,7 +421,7 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
 
     if not visible:
         draw.text(
-            (x0 + 22, body_y + 18),
+            (x0 + 20, body_y + 18),
             "Открытый ответ" if poll.get("type") == "R-" else "Нет вариантов",
             font=fonts["poll_label"],
             fill=MUTED,
@@ -441,7 +441,7 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
             label = _fit_text(
                 draw, f"•  {option['label']}", label_font, inner_w,
             )
-            draw.text((x0 + 22, row_y), label, font=label_font, fill=TEXT)
+            draw.text((x0 + 20, row_y), label, font=label_font, fill=TEXT)
     else:
         total = poll.get("total_votes", 0) or 0
         if len(visible) >= 5:
@@ -462,11 +462,11 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
             )
             label_text = ("✓ " if correct else "") + option["label"]
             label = _fit_text(draw, label_text, label_font, inner_w - 92)
-            draw.text((x0 + 22, row_y), label, font=label_font, fill=TEXT)
+            draw.text((x0 + 20, row_y), label, font=label_font, fill=TEXT)
             if votes is not None and total:
                 percent = round(votes * 100 / total)
                 draw.text(
-                    (x1 - 22, row_y),
+            (x1 - 20, row_y),
                     f"{votes} · {percent}%",
                     font=percent_font,
                     fill=TEXT,
@@ -478,14 +478,14 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
                     row_y + max(15, row_h - 7),
                 )
                 draw.rounded_rectangle(
-                    [x0 + 22, bar_y, x1 - 22, bar_y + bar_h],
+        [x0 + 20, bar_y, x1 - 20, bar_y + bar_h],
                     radius=bar_h // 2,
                     fill=TRACK,
                 )
                 fill_w = int((inner_w) * (votes / total)) if total else 0
                 if fill_w > 0:
                     draw.rounded_rectangle(
-                        [x0 + 22, bar_y, x0 + 22 + max(bar_h, fill_w), bar_y + bar_h],
+        [x0 + 20, bar_y, x0 + 20 + max(bar_h, fill_w), bar_y + bar_h],
                         radius=bar_h // 2,
                         fill=GOOD if correct else ACCENT,
                     )
