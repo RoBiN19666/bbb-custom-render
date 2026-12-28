@@ -221,6 +221,12 @@ participants panel, spare height is given to webcam tiles first; the
 poll, when present, takes its own 300 px block between participants and
 chat.
 
+The poll card is fixed-height and shows at most six options, with the
+rest folded into one «ещё N» option; long questions are limited to two
+lines. When both poll and chat are present, chat keeps at least 236 px.
+Chat windows keep the newest messages that fit and truncate an
+overlong message with an ellipsis instead of overflowing the panel.
+
 The files are written to:
 
 - `/opt/bbb-custom/` — renderer Python files;

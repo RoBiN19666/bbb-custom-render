@@ -309,5 +309,47 @@ class RoleTimelineTests(unittest.TestCase):
         )
 
 
+class _TextMeasureDraw:
+    def textlength(self, text, font=None):
+        return len(text) * 10
+
+
+class ChatLayoutTests(unittest.TestCase):
+    def test_long_chat_message_is_truncated_to_available_height(self):
+        draw = _TextMeasureDraw()
+        chats = [{
+            "sender": "Алиса",
+            "sender_color": "#fff",
+            "sender_moderator": False,
+            "sender_presenter": False,
+            "message": "очень длинное сообщение " * 80,
+        }]
+        blocks = render_pilot.layout_chat_blocks(
+            draw, chats, {"chat_text": None},
+            max_text_width=200, max_height=150,
+            base_height=44, line_height=23, gap=10,
+        )
+        self.assertEqual(len(blocks), 1)
+        lines = blocks[0][1]
+        self.assertLessEqual(blocks[0][2], 150)
+        self.assertTrue(lines[-1].endswith("…"))
+
+    def test_recent_messages_fill_chat_without_overflow(self):
+        draw = _TextMeasureDraw()
+        chats = [
+            {"sender": f"U{i}", "sender_color": "#fff",
+             "sender_moderator": False, "sender_presenter": False,
+             "message": "короткое сообщение"}
+            for i in range(5)
+        ]
+        blocks = render_pilot.layout_chat_blocks(
+            draw, chats, {"chat_text": None},
+            max_text_width=200, max_height=150,
+            base_height=44, line_height=23, gap=10,
+        )
+        self.assertLessEqual(sum(block[2] for block in blocks), 150)
+        self.assertGreaterEqual(len(blocks), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

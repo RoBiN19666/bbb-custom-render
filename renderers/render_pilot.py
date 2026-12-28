@@ -811,6 +811,37 @@ def draw_chat_sender(draw, chat, name_font, badge_font, x, y,
         cursor += draw.textlength(label, font=badge_font) + BADGE_PAD_X * 2
 
 
+def layout_chat_blocks(draw, visible_chats, fonts, max_text_width,
+                       max_height, base_height, line_height, gap):
+    """Choose recent chat blocks without letting a long message overflow."""
+
+    blocks = []
+    used = 0.0
+    for chat in reversed(visible_chats):
+        lines = wrap_text(
+            draw, chat["message"], fonts["chat_text"], max_text_width,
+        )
+        height = base_height + len(lines) * line_height
+        needed = height + (gap if blocks else 0)
+        if used + needed > max_height:
+            remaining = max_height - used - (gap if blocks else 0)
+            max_lines = int((remaining - base_height) // line_height)
+            if max_lines < 1:
+                break
+            lines = lines[:max_lines]
+            if lines:
+                lines[-1] = fit_text(
+                    draw, lines[-1] + " …", fonts["chat_text"], max_text_width,
+                )
+            height = base_height + len(lines) * line_height
+            blocks.append((chat, lines, height))
+            break
+        blocks.append((chat, lines, height))
+        used += needed
+    blocks.reverse()
+    return blocks
+
+
 def draw_name_line(draw, participant, name_font, x0, x1, center_y,
                    left_pad=16, right_pad=12):
     """Draw a participant name on the lower label line."""
@@ -1195,16 +1226,10 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
             chat_area_w = sw - 40
             chat_area_h = sh - 86
             # Keep the most recent messages that fit in the sidebar.
-            blocks = []
-            total_h = 0
-            for chat in reversed(visible_chats):
-                lines = wrap_text(draw, chat["message"], fonts["chat_text"], chat_area_w - 40)
-                height = 34 + len(lines) * 29 + 22
-                if total_h + height > chat_area_h and blocks:
-                    break
-                blocks.append((chat, lines, height))
-                total_h += height + 14
-            blocks.reverse()
+            blocks = layout_chat_blocks(
+                draw, visible_chats, fonts, chat_area_w - 40,
+                chat_area_h, 56, 29, 14,
+            )
             y = sy + 66
             for chat, lines, height in blocks:
                 fill, outline, outline_width = chat_block_style(chat)

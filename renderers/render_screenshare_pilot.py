@@ -44,6 +44,7 @@ WEBCAM_COLS = 2
 WEBCAM_CAP = 4
 WEBCAM_MAX_HEIGHT = 130.0
 WEBCAM_FILL_MAX_HEIGHT = 180.0
+CHAT_MIN_HEIGHT = 236.0
 
 BG = pilot.BG
 PANEL = pilot.PANEL
@@ -452,7 +453,11 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
     participants_y = CONTENT_Y
     if show_poll:
         if show_chat:
-            participants_h = 400
+            participants_h = min(
+                400,
+                CONTENT_H - render_polls.POLL_PANEL_HEIGHT
+                - 2 * pilot.GAP - CHAT_MIN_HEIGHT,
+            )
         else:
             participants_h = CONTENT_H - render_polls.POLL_PANEL_HEIGHT - pilot.GAP
     else:
@@ -611,16 +616,10 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         else:
             chat_area_h = chat_h - 86
             chat_area_w = SIDEBAR_W - 40
-            blocks = []
-            total_h = 0
-            for chat in reversed(visible_chats):
-                lines = pilot.wrap_text(draw, chat["message"], fonts["chat_text"], chat_area_w - 40)
-                height = 28 + len(lines) * 23 + 16
-                if total_h + height > chat_area_h and blocks:
-                    break
-                blocks.append((chat, lines, height))
-                total_h += height + 10
-            blocks.reverse()
+            blocks = pilot.layout_chat_blocks(
+                draw, visible_chats, fonts, chat_area_w - 40,
+                chat_area_h, 44, 23, 10,
+            )
             y = chat_y + 66
             for chat, lines, height in blocks:
                 fill, outline, outline_width = pilot.chat_block_style(chat)
