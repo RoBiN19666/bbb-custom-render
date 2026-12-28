@@ -169,6 +169,20 @@ class _MeasureDraw:
         return len(text) * 12
 
 
+class _NameLineDraw(_MeasureDraw):
+    def __init__(self):
+        self.texts = []
+
+    def textbbox(self, xy, text, font=None):
+        return (0, 0, len(text) * 12, 12)
+
+    def rounded_rectangle(self, *args, **kwargs):
+        pass
+
+    def text(self, xy, text, **kwargs):
+        self.texts.append(text)
+
+
 class LabelLayoutTests(unittest.TestCase):
     def test_moderator_label_uses_full_text_or_short_marker(self):
         draw = _MeasureDraw()
@@ -191,6 +205,22 @@ class LabelLayoutTests(unittest.TestCase):
                 draw, {"role": "VIEWER"}, None, 372, 400,
             )
         )
+
+    def test_name_line_can_omit_role_for_spotlight(self):
+        draw = _NameLineDraw()
+        moderator = {"name": "Длинное имя модератора", "role": "MODERATOR"}
+
+        render_pilot.draw_name_line(
+            draw, moderator, None, None, 0, 400, 100,
+            include_role=False,
+        )
+        self.assertNotIn("Модератор", draw.texts)
+        self.assertNotIn("М", draw.texts)
+
+        render_pilot.draw_name_line(
+            draw, moderator, None, None, 0, 400, 100,
+        )
+        self.assertIn("Модератор", draw.texts)
 
 
 if __name__ == "__main__":

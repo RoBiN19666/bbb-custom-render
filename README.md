@@ -198,8 +198,9 @@ Outside a screen-share/slide interval, layouts 1 and 2 fall back to the
 participant gallery.
 
 Participant labels keep the moderator marker on the name line at the
-bottom-right of the tile. On narrow tiles it collapses to «М», and the
-name is truncated with an ellipsis when needed. The gallery and
+bottom-right of the tile, except for a large spotlighted tile where the
+marker stays at the top-left. On narrow tiles it collapses to «М», and
+the name is truncated with an ellipsis when needed. The gallery and
 screen-share side panel use the same rendering. A recent speaker is held
 for 10 seconds, and a speaking participant with a camera is placed in the
 stage before participants without a camera.

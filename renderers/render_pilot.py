@@ -650,7 +650,8 @@ def moderator_label(draw, participant, badge_font, line_width, tile_width):
 
 
 def draw_name_line(draw, participant, name_font, badge_font, x0, x1, center_y,
-                   left_pad=16, right_pad=12, tile_width=None):
+                   left_pad=16, right_pad=12, tile_width=None,
+                   include_role=True):
     """Draw a participant name with an optional moderator badge on the right."""
 
     line_left = x0 + left_pad
@@ -658,8 +659,9 @@ def draw_name_line(draw, participant, name_font, badge_font, x0, x1, center_y,
     line_width = max(0.0, line_right - line_left)
     if tile_width is None:
         tile_width = x1 - x0
-    label = moderator_label(
-        draw, participant, badge_font, line_width, tile_width,
+    label = (
+        moderator_label(draw, participant, badge_font, line_width, tile_width)
+        if include_role else None
     )
     label_text = None
     name_width = line_width
@@ -744,7 +746,10 @@ def draw_webcam_tile(image, draw, item, p, x0, y0, x1, y1, speaking, spotlight=F
     draw_name_line(
         draw, p, name_font, badge_font, x0, x1, y1 - bar_h / 2,
         left_pad=16, right_pad=12, tile_width=tile_w,
+        include_role=not spotlight,
     )
+    if spotlight and str(p.get("role", "")).upper() == "MODERATOR":
+        draw_badge(draw, MODERATOR_FULL_LABEL, x0 + 12, y0 + 12, badge_font, TEXT)
     if speaking:
         draw_badge(draw, "● Говорит", x1 - 12, y0 + 12, badge_font, ACCENT, align="right")
     elif item["cam_count"] > 1:
