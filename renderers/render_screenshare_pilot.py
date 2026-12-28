@@ -42,8 +42,7 @@ AVATAR_COLS = 3
 AVATAR_HEIGHT = 78.0
 WEBCAM_COLS = 2
 WEBCAM_CAP = 4
-WEBCAM_SINGLE_MAX_HEIGHT = 150.0
-WEBCAM_MULTI_MAX_HEIGHT = 130.0
+WEBCAM_MAX_HEIGHT = 130.0
 
 BG = pilot.BG
 PANEL = pilot.PANEL
@@ -167,23 +166,14 @@ def participant_panel_plan(webcam_count, avatar_count, inner_width,
 
     visible_webcams = min(webcam_count, WEBCAM_CAP)
     hidden_webcams = webcam_count - visible_webcams
-    if visible_webcams == 1:
-        webcam_cols = 1
-    elif visible_webcams > 1:
-        webcam_cols = WEBCAM_COLS
-    else:
-        webcam_cols = 0
+    webcam_cols = WEBCAM_COLS if visible_webcams else 0
     webcam_width = (
-        inner_width if webcam_cols == 1
-        else ((inner_width - gap) / 2 if webcam_cols == 2 else 0.0)
+        (inner_width - gap) / 2 if webcam_cols == WEBCAM_COLS else 0.0
     )
     webcam_rows = (
         math.ceil(visible_webcams / webcam_cols) if webcam_cols else 0
     )
-    target_height = (
-        WEBCAM_SINGLE_MAX_HEIGHT
-        if webcam_cols == 1 else WEBCAM_MULTI_MAX_HEIGHT
-    )
+    target_height = WEBCAM_MAX_HEIGHT
     remaining = avatar_count + hidden_webcams
     reserve_avatar = (avatar_height + gap) if remaining else 0.0
     webcam_height = 0.0

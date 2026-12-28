@@ -23,14 +23,14 @@ class ParticipantPanelPlanTests(unittest.TestCase):
         self.assertEqual(plan["avatar_rows"], 4)
         self.assertAlmostEqual(plan["avatar_height"], 78.0)
 
-    def test_one_webcam_gets_full_width_and_is_larger(self):
+    def test_one_webcam_uses_one_of_two_columns(self):
         plan = render_screenshare_pilot.participant_panel_plan(
             1, 19, 390, 424,
         )
         self.assertEqual(plan["webcam_count"], 1)
-        self.assertEqual(plan["webcam_cols"], 1)
-        self.assertAlmostEqual(plan["webcam_width"], 390.0)
-        self.assertAlmostEqual(plan["webcam_height"], 150.0)
+        self.assertEqual(plan["webcam_cols"], 2)
+        self.assertAlmostEqual(plan["webcam_width"], 190.0)
+        self.assertAlmostEqual(plan["webcam_height"], 130.0)
         self.assertGreater(plan["webcam_width"], plan["avatar_width"])
         self.assertGreater(plan["webcam_height"], plan["avatar_height"])
         self.assertEqual(plan["avatar_count"], 8)
