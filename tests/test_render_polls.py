@@ -156,5 +156,48 @@ class PollStateTests(unittest.TestCase):
         self.assertFalse(any(start <= 77 < end for start, end in intervals))
 
 
+class _MeasureDraw:
+    def textlength(self, text, font=None):
+        return len(text) * 10
+
+
+class PollOverlayLayoutTests(unittest.TestCase):
+    def test_full_question_and_all_options_grow_the_card(self):
+        draw = _MeasureDraw()
+        fonts = {"poll_question": None}
+        question = "Очень длинный вопрос про темп вебинара и сложность материала"
+        options = [
+            {"label": f"Вариант {index}", "votes": 0}
+            for index in range(7)
+        ]
+
+        def height(value, rows):
+            poll = {
+                "question": value,
+                "options": rows,
+                "results": rows,
+            }
+            return render_polls.poll_panel_height(
+                draw, poll, "active", fonts, 400,
+            )
+
+        self.assertGreater(
+            height(question * 2, options),
+            height(question, options),
+        )
+        self.assertGreater(
+            height(question, options),
+            height(question, options[:6]),
+        )
+
+    def test_question_wrap_has_no_ellipsis_without_a_line_limit(self):
+        draw = _MeasureDraw()
+        lines = render_polls._wrap_text(
+            draw, "очень длинный вопрос " * 20, None, 200,
+        )
+        self.assertGreater(len(lines), 2)
+        self.assertFalse(any("…" in line for line in lines))
+
+
 if __name__ == "__main__":
     unittest.main()

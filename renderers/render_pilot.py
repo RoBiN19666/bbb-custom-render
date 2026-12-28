@@ -1242,10 +1242,13 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
         poll_x1 = MARGIN + main_w - POLL_OVERLAY_MARGIN
         poll_x0 = poll_x1 - POLL_OVERLAY_WIDTH
         poll_y0 = CONTENT_Y + POLL_OVERLAY_MARGIN
+        poll_h = render_polls.poll_panel_height(
+            draw, poll, poll_mode, fonts, POLL_OVERLAY_WIDTH,
+        )
         image = render_polls.draw_poll_overlay(
             image, poll, poll_mode,
             poll_x0, poll_y0, poll_x1,
-            poll_y0 + render_polls.POLL_PANEL_HEIGHT,
+            poll_y0 + poll_h,
             fonts, t,
         )
 

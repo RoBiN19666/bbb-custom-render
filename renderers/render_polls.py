@@ -16,8 +16,6 @@ from PIL import Image, ImageDraw
 
 ACTIVE_GRACE_SECONDS = 15.0
 FINAL_DISPLAY_SECONDS = 12.0
-POLL_PANEL_HEIGHT = 300
-MAX_VISIBLE_OPTIONS = 6
 
 ACCENT = "#38bdf8"
 GOOD = "#22c55e"
@@ -320,7 +318,8 @@ def _fit_text(draw, text, font, max_width):
     return (text.rstrip() + ellipsis) if text else ellipsis
 
 
-def _wrap_text(draw, text, font, max_width, max_lines=2):
+def _wrap_text(draw, text, font, max_width, max_lines=None):
+    text = " ".join(text.split())
     words = text.split()
     lines = []
     current = ""
@@ -332,9 +331,9 @@ def _wrap_text(draw, text, font, max_width, max_lines=2):
         if current:
             lines.append(current)
         current = word
-        if len(lines) == max_lines:
+        if max_lines is not None and len(lines) == max_lines:
             break
-    if current and len(lines) < max_lines:
+    if current and (max_lines is None or len(lines) < max_lines):
         lines.append(current)
     if not lines:
         return [""]
@@ -350,6 +349,31 @@ def _active_respondents(poll, at_time=None):
         votes = [vote for vote in votes if vote["time"] <= at_time]
     voters = {vote["user_id"] for vote in votes if vote.get("user_id")}
     return len(voters) if voters else len(votes)
+
+
+def _poll_options(poll, mode):
+    options = poll.get("results") if mode == "final" else poll.get("options")
+    return options or []
+
+
+def _poll_row_height(mode, option_count):
+    if mode == "active":
+        return 30.0 if option_count >= 5 else 34.0
+    return 46.0 if option_count >= 5 else 52.0
+
+
+def poll_panel_height(draw, poll, mode, fonts, width):
+    inner_w = width - 40
+    lines = _wrap_text(
+        draw, poll.get("question") or "Опрос",
+        fonts["poll_question"], inner_w,
+    )
+    options = _poll_options(poll, mode)
+    body_h = (
+        len(options) * _poll_row_height(mode, len(options))
+        if options else 40.0
+    )
+    return 66.0 + len(lines) * 27.0 + 7.0 + body_h + 52.0
 
 
 def _footer(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
@@ -401,7 +425,7 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None,
     inner_w = x1 - x0 - 40
     question_font = fonts["poll_question"]
     question_lines = _wrap_text(
-        draw, poll.get("question") or "Опрос", question_font, inner_w, 2,
+        draw, poll.get("question") or "Опрос", question_font, inner_w,
     )
     q_y = y0 + 66
     for line in question_lines:
@@ -411,16 +435,7 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None,
     body_bottom = y1 - 52
     body_h = max(20, body_bottom - body_y)
 
-    options = poll.get("results") if mode == "final" else poll.get("options")
-    options = options or []
-    visible = options[:MAX_VISIBLE_OPTIONS]
-    if len(options) > MAX_VISIBLE_OPTIONS:
-        visible = options[:MAX_VISIBLE_OPTIONS - 1] + [{
-            "id": None,
-            "label": f"ещё {len(options) - (MAX_VISIBLE_OPTIONS - 1)}",
-            "votes": None,
-            "correct": False,
-        }]
+    visible = _poll_options(poll, mode)
 
     if not visible:
         draw.text(

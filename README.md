@@ -221,9 +221,9 @@ panels use the same 20 px inner padding and 20 px gaps. In the
 participants panel, spare height is given to webcam tiles first; the
 poll is no longer inserted between participants and chat.
 
-The poll card is fixed-height and shows at most six options, with the
-rest folded into one «ещё N» option; long questions are limited to two
-lines. It floats at the top-right of the main area with a semi-transparent
+The poll card grows to fit the full question and all options; nothing is
+collapsed into «ещё N» and the question is not limited to two lines. It
+floats at the top-right of the main area with a semi-transparent
 background so the screen share stays visible; in gallery mode a right-side
 column is reserved for it and participant tiles are fitted into the
 remaining area. Chat is independent of the poll: it keeps the full sidebar
