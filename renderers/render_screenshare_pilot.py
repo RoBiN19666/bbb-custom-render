@@ -45,6 +45,7 @@ WEBCAM_CAP = 4
 WEBCAM_MAX_HEIGHT = 130.0
 WEBCAM_FILL_MAX_HEIGHT = 180.0
 CHAT_MIN_HEIGHT = 236.0
+PARTICIPANT_PANEL_MIN = 300.0
 
 BG = pilot.BG
 PANEL = pilot.PANEL
@@ -257,6 +258,16 @@ def participant_panel_plan(webcam_count, avatar_count, inner_width,
     }
 
 
+def chat_panel_required_height(visible_chats, draw, fonts):
+    if not visible_chats:
+        return 0.0
+    lines = pilot.wrap_text(
+        draw, visible_chats[-1]["message"], fonts["chat_text"],
+        SIDEBAR_W - 80,
+    )
+    return 86.0 + 44.0 + len(lines) * 23.0
+
+
 def extract_screen_frames(video_path, start, duration, base_dir):
     os.makedirs(base_dir, exist_ok=True)
     subprocess.run([
@@ -375,6 +386,11 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
         model.get("polls", []), t_abs,
     )
     show_poll = poll is not None
+    visible_chats = [
+        chat for chat in model["chats"]
+        if chat["time"] <= t_abs
+        and (chat.get("out") is None or t_abs < chat["out"])
+    ]
     draw.text(
         (W - MARGIN, 28),
         f"{current_dt.strftime('%d.%m.%Y %H:%M:%S')} · {elapsed_text} · Участников: {len(active)}",
@@ -451,17 +467,24 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
 
     # Participant panel
     participants_y = CONTENT_Y
-    if show_poll:
-        if show_chat:
-            participants_h = min(
-                400,
-                CONTENT_H - render_polls.POLL_PANEL_HEIGHT
-                - 2 * pilot.GAP - CHAT_MIN_HEIGHT,
-            )
-        else:
-            participants_h = CONTENT_H - render_polls.POLL_PANEL_HEIGHT - pilot.GAP
+    if show_chat:
+        fixed_height = pilot.GAP
+        base_participants = 470
+        base_chat = CONTENT_H - fixed_height - base_participants
+        max_chat = max(
+            CHAT_MIN_HEIGHT,
+            CONTENT_H - fixed_height - PARTICIPANT_PANEL_MIN,
+        )
+        required_chat = chat_panel_required_height(
+            visible_chats, draw, fonts,
+        )
+        chat_target = min(max_chat, max(base_chat, required_chat))
+        participants_h = max(
+            PARTICIPANT_PANEL_MIN,
+            CONTENT_H - fixed_height - chat_target,
+        )
     else:
-        participants_h = 470 if show_chat else CONTENT_H
+        participants_h = CONTENT_H
     draw.rounded_rectangle(
         [SIDEBAR_X, participants_y, SIDEBAR_X + SIDEBAR_W, participants_y + participants_h],
         radius=26, fill=PANEL, outline="#1f2937", width=2,
@@ -569,36 +592,15 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
             presenter=pilot.is_presenter_at(item["participant"], t_abs),
         )
 
-    if show_poll:
-        poll_y = participants_y + participants_h + pilot.GAP
-        render_polls.draw_poll_panel(
-            draw,
-            poll,
-            poll_mode,
-            SIDEBAR_X,
-            poll_y,
-            SIDEBAR_X + SIDEBAR_W,
-            poll_y + render_polls.POLL_PANEL_HEIGHT,
-            fonts,
-            t_abs,
-        )
-
     # Chat panel: hidden if chat was never used, otherwise it appears with
     # the first message. Before that, the participant panel uses full height.
     if show_chat:
         chat_y = participants_y + participants_h + pilot.GAP
-        if show_poll:
-            chat_y += render_polls.POLL_PANEL_HEIGHT + pilot.GAP
         chat_h = CONTENT_Y + CONTENT_H - chat_y
         draw.rounded_rectangle(
             [SIDEBAR_X, chat_y, SIDEBAR_X + SIDEBAR_W, chat_y + chat_h],
             radius=26, fill=PANEL, outline="#1f2937", width=2,
         )
-        visible_chats = [
-            chat for chat in model["chats"]
-            if chat["time"] <= t_abs
-            and (chat.get("out") is None or t_abs < chat["out"])
-        ]
         draw.text((SIDEBAR_X + 20, chat_y + 14), "Чат", font=fonts["section"], fill=TEXT)
         draw.text(
             (SIDEBAR_X + SIDEBAR_W - 20, chat_y + 22),
@@ -646,6 +648,17 @@ def render_frame(model, desk_events, presenter_starts, screen_frames,
                     draw.text((SIDEBAR_X + 40, yy), line, font=fonts["chat_text"], fill=TEXT)
                     yy += 23
                 y += height + 10
+
+    if show_poll:
+        poll_x1 = MAIN_X + MAIN_W - pilot.POLL_OVERLAY_MARGIN
+        poll_x0 = poll_x1 - pilot.POLL_OVERLAY_WIDTH
+        poll_y0 = CONTENT_Y + screen_header_h + 12
+        image = render_polls.draw_poll_overlay(
+            image, poll, poll_mode,
+            poll_x0, poll_y0, poll_x1,
+            poll_y0 + render_polls.POLL_PANEL_HEIGHT,
+            fonts, t_abs,
+        )
 
     image.save(frame_path, "JPEG", quality=90, optimize=True)
 

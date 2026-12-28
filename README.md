@@ -35,9 +35,10 @@ layout:
   deletes are applied, and the published `slides_new.xml` chat is preferred so
   cleared messages do not reappear;
 - polls are reconstructed from raw start/vote/publish/stop events and shown in
-  the sidebar only while voting activity is recent; the card hides after 15
-  seconds without new votes, final results are shown for 12 seconds after
-  publication, and zero-vote/stopped polls are not shown;
+  a translucent floating window over the main content only while voting
+  activity is recent; the card hides after 15 seconds without new votes, final
+  results are shown for 12 seconds after publication, and zero-vote/stopped
+  polls are not shown;
 - the Greenlight admin "Server recordings" page shows a queue summary and a
   per-recording status/progress bar; the MP4 download button is marked
   `aria-disabled` and reads "Видео в обработке" until the rebuild is complete;
@@ -218,14 +219,17 @@ The page uses one 20 px gutter and a compact 64 px top bar; the main
 content and sidebar extend to the same 20 px bottom margin. Sidebar
 panels use the same 20 px inner padding and 20 px gaps. In the
 participants panel, spare height is given to webcam tiles first; the
-poll, when present, takes its own 300 px block between participants and
-chat.
+poll is no longer inserted between participants and chat.
 
 The poll card is fixed-height and shows at most six options, with the
 rest folded into one «ещё N» option; long questions are limited to two
-lines. When both poll and chat are present, chat keeps at least 236 px.
-Chat windows keep the newest messages that fit and truncate an
-overlong message with an ellipsis instead of overflowing the panel.
+lines. It floats at the top-right of the main area with a semi-transparent
+background so the screen share stays visible; in gallery mode a right-side
+column is reserved for it and participant tiles are fitted into the
+remaining area. Chat is independent of the poll: it keeps the full sidebar
+height, grows by borrowing height from the participant panel for a very
+long newest message, and only truncates with an ellipsis when even that
+maximum is not enough.
 
 The files are written to:
 

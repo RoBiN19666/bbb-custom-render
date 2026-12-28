@@ -11,6 +11,8 @@ import json
 import re
 from xml.etree import ElementTree as ET
 
+from PIL import Image, ImageDraw
+
 
 ACTIVE_GRACE_SECONDS = 15.0
 FINAL_DISPLAY_SECONDS = 12.0
@@ -366,13 +368,14 @@ def _footer(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
         )
 
 
-def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
+def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None,
+                    panel_fill=PANEL, panel_outline="#1f2937"):
     """Draw a poll card using the same outer geometry as sidebar panels."""
     draw.rounded_rectangle(
         [x0, y0, x1, y1],
         radius=26,
-        fill=PANEL,
-        outline="#1f2937",
+        fill=panel_fill,
+        outline=panel_outline,
         width=2,
     )
     draw.rounded_rectangle(
@@ -478,16 +481,32 @@ def draw_poll_panel(draw, poll, mode, x0, y0, x1, y1, fonts, at_time=None):
                     row_y + max(15, row_h - 7),
                 )
                 draw.rounded_rectangle(
-        [x0 + 20, bar_y, x1 - 20, bar_y + bar_h],
+                    [x0 + 20, bar_y, x1 - 20, bar_y + bar_h],
                     radius=bar_h // 2,
                     fill=TRACK,
                 )
                 fill_w = int((inner_w) * (votes / total)) if total else 0
                 if fill_w > 0:
                     draw.rounded_rectangle(
-        [x0 + 20, bar_y, x0 + 20 + max(bar_h, fill_w), bar_y + bar_h],
+                        [x0 + 20, bar_y, x0 + 20 + max(bar_h, fill_w), bar_y + bar_h],
                         radius=bar_h // 2,
                         fill=GOOD if correct else ACCENT,
                     )
 
     _footer(draw, poll, mode, x0, y0, x1, y1, fonts, at_time)
+
+
+def draw_poll_overlay(image, poll, mode, x0, y0, x1, y1, fonts,
+                      at_time=None):
+    """Draw a translucent floating poll over the main content."""
+
+    layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    layer_draw = ImageDraw.Draw(layer)
+    draw_poll_panel(
+        layer_draw, poll, mode, x0, y0, x1, y1, fonts, at_time,
+        panel_fill=(17, 24, 39, 205),
+        panel_outline=(71, 85, 105, 225),
+    )
+    return Image.alpha_composite(
+        image.convert("RGBA"), layer,
+    ).convert("RGB")

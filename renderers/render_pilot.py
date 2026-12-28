@@ -37,6 +37,8 @@ CONTENT_Y = TOP_H + 20
 CONTENT_H = H - CONTENT_Y - MARGIN
 SIDEBAR_W = 430
 GAP = 20
+POLL_OVERLAY_WIDTH = 400
+POLL_OVERLAY_MARGIN = 20
 MAIN_W = W - MARGIN * 2 - SIDEBAR_W - GAP
 SIDEBAR_X = MARGIN + MAIN_W + GAP
 
@@ -1024,7 +1026,7 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
         model.get("polls", []), t,
     )
     show_poll = poll is not None
-    show_sidebar = show_chat or show_poll
+    show_sidebar = show_chat
     main_w = (
         W - MARGIN * 2 - SIDEBAR_W - GAP
         if show_sidebar else W - MARGIN * 2
@@ -1062,7 +1064,9 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
     if items:
         inner_x = MARGIN + 20
         inner_y = CONTENT_Y + 20
-        usable_w = main_w - 40
+        usable_w = main_w - 40 - (
+            POLL_OVERLAY_WIDTH + GAP if show_poll else 0
+        )
         usable_h = CONTENT_H - 40
 
         speaking_stage = []
@@ -1188,29 +1192,11 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
 
     # Chat sidebar. A recording that never used chat gets no chat panel at
     # all. If chat was used anywhere, the panel appears on the first message.
-    # A visible poll temporarily occupies the top of the same sidebar.
-    if show_poll:
-        render_polls.draw_poll_panel(
-            draw,
-            poll,
-            poll_mode,
-            sidebar_x,
-            CONTENT_Y,
-            sidebar_x + SIDEBAR_W,
-            CONTENT_Y + render_polls.POLL_PANEL_HEIGHT,
-            fonts,
-            t,
-        )
-
     if show_chat:
         sx = sidebar_x
-        sy = CONTENT_Y + (
-            render_polls.POLL_PANEL_HEIGHT + GAP if show_poll else 0
-        )
+        sy = CONTENT_Y
         sw = SIDEBAR_W
-        sh = CONTENT_H - (
-            render_polls.POLL_PANEL_HEIGHT + GAP if show_poll else 0
-        )
+        sh = CONTENT_H
         draw.rounded_rectangle([sx, sy, sx + sw, sy + sh], radius=26, fill=PANEL, outline="#1f2937", width=2)
         draw.text((sx + 20, sy + 14), "Чат", font=fonts["chat_title"], fill=TEXT)
         visible_chats = [
@@ -1251,6 +1237,17 @@ def render_frame(model, t, frame_path, fonts, elapsed=None):
                     draw.text((sx + 40, yy), line, font=fonts["chat_text"], fill=TEXT)
                     yy += 29
                 y += height + 14
+
+    if show_poll:
+        poll_x1 = MARGIN + main_w - POLL_OVERLAY_MARGIN
+        poll_x0 = poll_x1 - POLL_OVERLAY_WIDTH
+        poll_y0 = CONTENT_Y + POLL_OVERLAY_MARGIN
+        image = render_polls.draw_poll_overlay(
+            image, poll, poll_mode,
+            poll_x0, poll_y0, poll_x1,
+            poll_y0 + render_polls.POLL_PANEL_HEIGHT,
+            fonts, t,
+        )
 
     image.save(frame_path, "JPEG", quality=90, optimize=True)
 
